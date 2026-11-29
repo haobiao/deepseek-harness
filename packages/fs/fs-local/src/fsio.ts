@@ -768,7 +768,7 @@ export async function readFileEncoding(
  * onto the empty temp before writing and preserves the target descriptor at publication.
  * Node write errors become FsError; permission refusals use FS_PERMISSION_DENIED and other I/O uses FS_IO_ERROR.
  * @param absolutePath - destination; missing parent directories are created.
- * @param content - the full text to write, encoded per `options.encoding`.
+ * @param content - the full text to write, encoded per `options.encoding`, or exact bytes stored without decoding.
  * @param mode - POSIX mode to apply, or undefined to retain the new-file default.
  * @param signal - cancellation checked before final publication.
  * @param internals - Test hook for pinning temp names and observing the staged file.
@@ -781,7 +781,7 @@ export async function readFileEncoding(
  */
 export async function writeFileAtomic(
   absolutePath: string,
-  content: string,
+  content: string | Uint8Array,
   mode: number | undefined,
   signal: AbortSignal | undefined,
   internals: FsIoInternals = {},
@@ -797,7 +797,7 @@ export async function writeFileAtomic(
   throwIfAborted(signal, 'write')
   // Encode before staging anything: a character the file's encoding cannot hold
   // must fail the write without leaving a temporary file behind.
-  const bytes = encodeForWrite(content, displayPath, options.encoding ?? 'utf8')
+  const bytes = typeof content === 'string' ? encodeForWrite(content, displayPath, options.encoding ?? 'utf8') : content
   const directory = dirname(absolutePath)
   try { await mkdir(directory, { recursive: true }) } catch (error) { throw writeIoError(displayPath, error) }
 
@@ -826,6 +826,7 @@ export async function writeFileAtomic(
     if (platform === 'win32' && existingDestination) {
       await copyFileDacl(absolutePath, tempPath)
     }
+    // Text is encoded first (UTF-8 or the file's kept legacy charset); bytes are stored verbatim.
     await handle.writeFile(bytes, { ...signal ? { signal } : {} })
     await handle.sync()
     await internals.inspectTemp?.({ stagingDir, tempPath })
