@@ -21,6 +21,7 @@ import type { GrepMatch } from './search-core.ts'
 import { SearchError, previewLine, retainGrepMatches, runRipgrep, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
 import { grepSearchMeta, searchViewFromMeta } from './presentation.ts'
 import { acceptedDirectCallValue } from './direct-call.ts'
+import { createEnvironmentSearch } from './environment.ts'
 
 /**
  * Default cap on flat matches retained inline by one `grep` call (the
@@ -301,6 +302,7 @@ export function presentGrepResult(
  * @param caps - the deployment's resolved grep caps (plugin config after defaulting).
  */
 export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
+  const searchEnvironment = createEnvironmentSearch(ctx)
   const tool = defineTool({
     name: 'grep',
     guidance: {
@@ -316,6 +318,7 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
       include: { type: 'string', description: 'One glob filter for which files to search (e.g. "*.ts", "*.{js,jsx}"). Not a list; negation is not supported.' },
     },
     timeoutMs: caps.timeoutMs,
+    environment: 'bound',
     // Matches record no file observation; over-cap spilling runs in model-ordered post-execute.
     isConcurrencySafe: () => true,
     output: {
@@ -347,14 +350,18 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
     },
     async execute(args, exec) {
       const input = parseGrepArgs(args)
-      let run = await runRipgrep(ctx, exec, 'grep', buildGrepCommand(input), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
-      if (run.noMatches && hasNonAscii(input.pattern)) {
-        // The default pass compares the pattern's UTF-8 bytes against the raw
-        // file bytes, so a CJK pattern can never match a GBK file. Retry only
-        // where the cheap answer was empty: treating every file as GB18030
-        // would garble the UTF-8 ones searched above.
-        run = await runRipgrep(ctx, exec, 'grep', buildGrepCommand(input, { legacyEncoding: true }), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
-      }
+      const run = await (async () => {
+        const search = (argv: string[]) => exec.environment === undefined
+          ? runRipgrep(ctx, exec, 'grep', argv, caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
+          : searchEnvironment(exec, exec.environment, 'grep', argv, caps.rawOutputMaxBytes)
+        const first = await search(buildGrepCommand(input))
+        if (!first.noMatches || !hasNonAscii(input.pattern)) return first
+        // Both paths compare the pattern's UTF-8 bytes against the raw file
+        // bytes, so a CJK pattern can never match a GBK file. Retry only where
+        // the cheap answer was empty: treating every file as GB18030 would
+        // garble the UTF-8 ones searched above.
+        return search(buildGrepCommand(input, { legacyEncoding: true }))
+      })()
       if (run.noMatches) return { matches: [] }
 
       const all: GrepMatch[] = []

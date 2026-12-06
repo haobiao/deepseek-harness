@@ -22,8 +22,8 @@ import {
   restoreLineEndings,
   streamWholeText,
   writeFileAtomic,
-} from '../src/fsio.ts'
-import type { LocalTarget, TextEncodingOptions } from '../src/fsio.ts'
+} from '../src/legacy-text.ts'
+import type { LocalTarget, TextEncodingOptions } from '../src/legacy-text.ts'
 
 const STRICT_UTF8: TextEncodingOptions = { detectLegacy: false, sampleBytes: 0 }
 

@@ -96,6 +96,9 @@ concurrency:
   group: publish-unsigned-release
   cancel-in-progress: false
 
+env:
+  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
+
 jobs:
   resolve:
     runs-on: ubuntu-latest
