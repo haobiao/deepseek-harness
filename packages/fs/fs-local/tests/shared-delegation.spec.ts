@@ -53,7 +53,7 @@ describe('legacy encodings disabled', () => {
     expect(updated.operation).toBe('update')
     expect(updated.before).toBe('one two')
 
-    const edited = await fs.editText(target, { oldString: 'three', newString: 'four' })
+    const edited = await fs.editText(target, { oldString: 'three', newString: 'four', replaceAll: false })
     expect(edited.after).toBe('one four')
 
     const patched = await fs.patchText(target, [])
@@ -66,7 +66,7 @@ describe('legacy encodings disabled', () => {
     expect((await readFile(moved, 'utf8')).trimEnd()).toBe('one four')
 
     const deleted = await fs.deleteFile(destination)
-    expect(deleted.before.trimEnd()).toBe('one four')
+    expect((deleted.before ?? '').trimEnd()).toBe('one four')
     await expect(fs.readText(destination)).rejects.toMatchObject({ code: 'FS_NOT_FOUND' })
   })
 })
