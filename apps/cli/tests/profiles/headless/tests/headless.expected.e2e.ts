@@ -841,7 +841,7 @@ describe('headless stream-json snapshots', () => {
 
   // Under a loaded CI host the one-shot app can replay the agent request once while the
   // mock holds keep-alives, so the recorded request count occasionally reaches three.
-  it('keeps provider comments alive and sends DeepSeek defaults through the one-shot app', { retry: 2 }, async () => {
+  it('keeps provider comments alive and sends DeepSeek defaults through the one-shot app', { retry: 2, timeout: LOADER_SMOKE_TEST_TIMEOUT_MS }, async () => {
     const server = await deepseekDefaultsServer()
     try {
       const result = await runLoaderSmoke({
@@ -896,7 +896,7 @@ describe('headless stream-json snapshots', () => {
     } finally {
       await server.close()
     }
-  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+  })
 
   it('keeps the compatibility stream open until the title request arrives', async () => {
     const server = await deepseekDefaultsServer({ waitForTitleRequest: true, piAiCompatibility: true })
