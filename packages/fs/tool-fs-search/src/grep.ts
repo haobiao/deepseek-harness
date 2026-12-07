@@ -169,11 +169,9 @@ function parseRecord(line: string): GrepMatch | undefined {
   // ripgrep sends a path as `text` when it is valid UTF-8 and `bytes` otherwise:
   // a GBK filename on a Windows host is bytes, and refusing it would fail the
   // whole search over a name the tool can still display.
-  const path = typeof pathField?.text === 'string'
-    ? pathField.text
-    : typeof pathField?.bytes === 'string'
-      ? decodeBytesField(pathField.bytes)
-      : undefined
+  let path: string | undefined
+  if (typeof pathField?.text === 'string') path = pathField.text
+  else if (typeof pathField?.bytes === 'string') path = decodeBytesField(pathField.bytes)
   if (path === undefined) throw malformedRecord('a match record has no path text or bytes')
   if (typeof data.line_number !== 'number') throw malformedRecord('a match record has no line number')
   if (typeof data.lines !== 'object' || data.lines === null) throw malformedRecord('a match record has no line content')
