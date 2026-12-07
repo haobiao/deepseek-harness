@@ -28,6 +28,29 @@ interface EditCase {
   stored: string | Uint8Array
 }
 
+/**
+ * Assert one rejected file operation. The fork's local provider appends the
+ * nearest literal mismatch to FS_EDIT_NOT_FOUND and, because it detects legacy
+ * charsets, reports an undecodable file as unsupported instead of invalid UTF-8;
+ * both providers are accepted here so the shared tables stay provider-neutral.
+ */
+async function expectFsError(
+  outcome: Promise<unknown>,
+  expected: { code: FsErrorCode; message: (path: string) => string },
+  path: string,
+): Promise<void> {
+  const failure: unknown = await outcome.then(() => undefined, (error: unknown) => error)
+  expect(failure).toMatchObject({ name: 'FsError', code: expected.code })
+  const { message } = failure as { message?: unknown }
+  if (expected.code === 'FS_EDIT_NOT_FOUND') {
+    expect(String(message)).toContain(expected.message(path))
+  } else if (expected.code === 'FS_NOT_TEXT') {
+    expect(String(message)).toMatch(/^cannot edit ".*": (?:binary file|invalid UTF-8 text|not text in any supported encoding)$/)
+  } else {
+    expect(String(message)).toBe(expected.message(path))
+  }
+}
+
 const edit = (oldString: string, newString: string, replaceAll = false): FsEditRequest => ({ oldString, newString, replaceAll })
 const binary = Uint8Array.of(0x61, 0x00, 0x62)
 const invalid = Uint8Array.of(0x61, 0xff, 0x62)
@@ -118,16 +141,7 @@ describe.each([
     const version = stale === true ? FsVersion('stale') : (await files.stat(target))?.version
     const outcome = files.editText(target, request, version === undefined ? undefined : { version })
     if ('code' in expected) {
-      // The fork's local provider appends the nearest literal mismatch to
-      // FS_EDIT_NOT_FOUND and, because it detects legacy charsets, reports an
-      // undecodable file as unsupported instead of invalid UTF-8.
-      const message = expected.message(path)
-      const matcher = expected.code === 'FS_EDIT_NOT_FOUND'
-        ? expect.stringContaining(message)
-        : expected.code === 'FS_NOT_TEXT'
-          ? expect.stringMatching(/^cannot edit ".*": (?:binary file|invalid UTF-8 text|not text in any supported encoding)$/)
-          : message
-      await expect(outcome).rejects.toMatchObject({ name: 'FsError', code: expected.code, message: matcher })
+      await expectFsError(outcome, expected, path)
     } else {
       expect(await outcome).toMatchObject(expected)
     }
@@ -208,16 +222,7 @@ describe.each([
       ? files.patchText(target, change ?? [], guard)
       : files.moveFile(target, await files.resolve(join(dir, moved)), move)
     if ('code' in expected) {
-      // The fork's local provider appends the nearest literal mismatch to
-      // FS_EDIT_NOT_FOUND and, because it detects legacy charsets, reports an
-      // undecodable file as unsupported instead of invalid UTF-8.
-      const message = expected.message(path)
-      const matcher = expected.code === 'FS_EDIT_NOT_FOUND'
-        ? expect.stringContaining(message)
-        : expected.code === 'FS_NOT_TEXT'
-          ? expect.stringMatching(/^cannot edit ".*": (?:binary file|invalid UTF-8 text|not text in any supported encoding)$/)
-          : message
-      await expect(outcome).rejects.toMatchObject({ name: 'FsError', code: expected.code, message: matcher })
+      await expectFsError(outcome, expected, path)
     } else if (moved === undefined) {
       expect(await outcome).toMatchObject(expected)
     } else {
