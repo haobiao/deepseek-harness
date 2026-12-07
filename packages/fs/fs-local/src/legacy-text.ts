@@ -31,6 +31,7 @@ import {
 } from '@deepseek-ai/dsh-fs'
 import type { DetectedTextEncoding, StreamDecoder, TextEncoding } from '@deepseek-ai/dsh-fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { FileOperationHooks } from '@deepseek-ai/dsh-util-file-operations'
 
 const BINARY_SAMPLE_BYTES = 8192
 /** Bytes sampled to detect a file's encoding; a larger file decides from this head. */
@@ -113,39 +114,8 @@ function versionOf(info: BigIntStats): FsVersion {
   return brandString<FsVersion>(`${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`)
 }
 
-/* jscpd:ignore-start */
-/**
- * Test hook: lets specs pin the atomic-write temp names (to prove exclusive-open behavior without
- * a name race), override native boundaries, and observe the staged temp file before publication.
- * Mirrors the shared file-operation hooks beside the legacy paths that keep their own staging.
- */
-export interface FsIoInternals {
-  /** Override the host platform for native-publication unit coverage. */
-  platform?: NodeJS.Platform
-  /** Override the generated private staging-dir name (relative to the target dir). */
-  tempDirName?: (writePath: string) => string
-  /** Override the generated temp-file name (relative to the private staging dir). */
-  tempName?: (writePath: string) => string
-  /** Override the Win32 DACL copy boundary. */
-  copyFileDacl?: (source: string, destination: string) => Promise<void>
-  /** Override the Win32 security-preserving replacement boundary. */
-  replaceFile?: (replaced: string, replacement: string) => Promise<void>
-  /** Override the hard-link no-replace publication boundary. */
-  linkFile?: (existingPath: string, newPath: string) => Promise<void>
-  /** Override target inspection after guarded publication fails. */
-  inspectPublicationTarget?: (path: string) => Promise<BigIntStats>
-  /** Observe the final cancellable checkpoint before delete or move commits. */
-  inspectBeforeMutation?: (target: LocalTarget) => void | Promise<void>
-  /** Override non-recursive source removal for delete and move failures. */
-  removeFile?: (path: string) => Promise<void>
-  /** Override staging-directory removal for commit-point failure coverage. */
-  removeStagingDir?: (stagingDir: string) => Promise<void>
-  /** Test hook after the temp file is written/synced but before final chmod+publication. */
-  inspectTemp?: (paths: { stagingDir: string; tempPath: string }) => void | Promise<void>
-  /** Test hook after raw-read stat preflight and before bounded content I/O. */
-  inspectReadBytesAfterStat?: (target: LocalTarget) => void | Promise<void>
-}
-/* jscpd:ignore-end */
+/** Legacy paths reuse the shared file-operation hooks; only publication and probe steps differ. */
+export type FsIoInternals = FileOperationHooks
 
 /** A resolved local path: the absolute path shown to callers and its realpath identity. */
 export interface LocalTarget {
@@ -502,7 +472,7 @@ export async function readWholeBytes(
   if (info.size > maxBytes) {
     throw new FsError(`cannot read "${target.displayPath}": ${info.size} bytes exceeds the ${maxBytes}-byte limit`, 'FS_TOO_LARGE')
   }
-  await internals.inspectReadBytesAfterStat?.(target)
+  await internals.inspectReadBytesAfterStat?.(target.displayPath)
   const stream = createReadStream(target.targetKey, {
     end: maxBytes,
     ...signal ? { signal } : {},

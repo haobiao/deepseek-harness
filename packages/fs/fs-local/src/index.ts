@@ -33,7 +33,7 @@ import {
   readWholeText, removeFile, restoreLineEndings, streamWholeText as streamLegacyText, writeFileAtomic,
   DEFAULT_TEXT_ENCODING,
 } from './legacy-text.ts'
-import type { FsIoInternals, PathInfo, TextEncodingOptions } from './legacy-text.ts'
+import type { PathInfo, TextEncodingOptions } from './legacy-text.ts'
 import { fileOperations, type FileOperationHooks, type SharedFileOperations } from '@deepseek-ai/dsh-util-file-operations'
 
 export type { FileOperationHooks } from '@deepseek-ai/dsh-util-file-operations'
@@ -139,10 +139,6 @@ export class LocalFileSystem extends FileSystem {
     })
   }
 
-  /** Hooks seen by the legacy writer, which shares only the publication steps. */
-  private get legacyInternals(): FsIoInternals {
-    return this.internals as unknown as FsIoInternals
-  }
 
   /** Run one mutation under the same lock ordering as multi-target operations. */
   private withLock<T>(targetKey: string, op: () => Promise<T>): Promise<T> {
@@ -236,7 +232,7 @@ export class LocalFileSystem extends FileSystem {
       const before = diffable
         ? await readTextForDiff(target.targetKey, this.config.diffBasisMaxBytes, signal, this.encodingOptions)
         : null
-      await writeFileAtomic(target.targetKey, content, existing?.mode, signal, this.legacyInternals, {
+      await writeFileAtomic(target.targetKey, content, existing?.mode, signal, this.internals, {
         displayPath: target.displayPath,
         createIfAbsent: expected?.kind === 'createIfAbsent',
         ...encoding === undefined ? {} : { encoding },
@@ -269,7 +265,7 @@ export class LocalFileSystem extends FileSystem {
       const original = await readForEdit(target.targetKey, target.displayPath, signal, this.encodingOptions)
       const edited = applyLiteralEdit(original.content, edit.oldString, edit.newString, edit.replaceAll, target.displayPath)
       const content = restoreLineEndings(edited.content, original.lineEndings)
-      await writeFileAtomic(target.targetKey, content, existing.mode, signal, this.legacyInternals,
+      await writeFileAtomic(target.targetKey, content, existing.mode, signal, this.internals,
         { displayPath: target.displayPath, encoding: original.encoding })
       const after = await probe(target.targetKey)
       return {
@@ -289,7 +285,7 @@ export class LocalFileSystem extends FileSystem {
       const existing = await this.requireFile(target, expected, 'patch')
       const original = await readForEdit(target.targetKey, target.displayPath, signal, this.encodingOptions)
       const after = this.patchContent(target, original.content, hunks)
-      await writeFileAtomic(target.targetKey, restoreLineEndings(after, original.lineEndings), existing.mode, signal, this.legacyInternals,
+      await writeFileAtomic(target.targetKey, restoreLineEndings(after, original.lineEndings), existing.mode, signal, this.internals,
         { displayPath: target.displayPath, encoding: original.encoding })
       return { version: this.versionAfterWrite(await probe(target.targetKey), target), before: original.content, after }
     })
@@ -302,7 +298,7 @@ export class LocalFileSystem extends FileSystem {
       const before = await readTextForDiff(target.targetKey, this.config.diffBasisMaxBytes, signal, this.encodingOptions)
       await this.internals.inspectBeforeMutation?.(target.targetKey)
       if (signal?.aborted) throw new FsError('delete aborted', 'FS_ABORTED')
-      await removeFile(target.targetKey, target.displayPath, this.legacyInternals)
+      await removeFile(target.targetKey, target.displayPath, this.internals)
       return { before }
     })
   }
@@ -324,7 +320,7 @@ export class LocalFileSystem extends FileSystem {
         ? await readTextForDiff(destination.targetKey, this.config.diffBasisMaxBytes, signal, this.encodingOptions) : null
       await this.internals.inspectBeforeMutation?.(source.targetKey)
       if (signal?.aborted) throw new FsError('move aborted', 'FS_ABORTED')
-      await writeFileAtomic(destination.targetKey, content, sourceInfo.mode, undefined, this.legacyInternals, {
+      await writeFileAtomic(destination.targetKey, content, sourceInfo.mode, undefined, this.internals, {
         displayPath: destination.displayPath,
         createIfAbsent: options.expectedDestination?.kind === 'createIfAbsent',
         existingDestination: existing !== null,
@@ -336,7 +332,7 @@ export class LocalFileSystem extends FileSystem {
       }
       const sourceBefore = Buffer.byteLength(original.content, 'utf8') < this.config.diffBasisMaxBytes ? original.content : null
       try {
-        await removeFile(source.targetKey, source.displayPath, this.legacyInternals)
+        await removeFile(source.targetKey, source.displayPath, this.internals)
       } catch (error) {
         if (!(error instanceof FsError)) throw error
         return { sourceBefore, destination: outcome, sourceDeleted: false, sourceFailure: { code: error.code, message: error.message } }
