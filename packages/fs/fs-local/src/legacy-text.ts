@@ -9,12 +9,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { createReadStream, realpath as realpathCallback } from 'node:fs'
-import { chmod, link, lstat, mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises'
-import type { BigIntStats, Dirent, Stats } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
-import { homedir } from 'node:os'
+import { createReadStream } from 'node:fs'
+import { chmod, link, lstat, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises'
+import type { BigIntStats, Stats } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { FsError, type FsTargetKey, type FsVersion, fsErrorFromErrno } from '@deepseek-ai/dsh-fs'
 import type { FsEditMatchStrategy } from '@deepseek-ai/dsh-fs'
 import { findLiteralMatches, formatLiteralMismatch, locateLiteralMismatch, replaceLiteralMatches } from '@deepseek-ai/dsh-fs-patch'
@@ -36,7 +34,6 @@ import type { FileOperationHooks } from '@deepseek-ai/dsh-util-file-operations'
 const BINARY_SAMPLE_BYTES = 8192
 /** Bytes sampled to detect a file's encoding; a larger file decides from this head. */
 const DEFAULT_ENCODING_SAMPLE_BYTES = 256 * 1024
-const realpath = promisify(realpathCallback.native)
 // Bound one non-abortable FileHandle.read so cancellation is observed between chunks.
 const DIFF_BASIS_READ_CHUNK_BYTES = 64 * 1024
 
@@ -133,120 +130,12 @@ export interface PathInfo {
   size: number
 }
 
-/** Result of probing a path without following the final symlink component. */
-export interface PathLinkInfo {
-  version: FsVersion
-  mode: number
-  type: 'file' | 'directory' | 'symlink' | 'other'
-  size: number
-}
-
-/** One local directory child with a resolved target and cheap metadata. */
-export interface LocalDirEntry {
-  name: string
-  type: 'file' | 'directory' | 'other'
-  target: LocalTarget
-  version?: FsVersion
-  size?: number
-}
-
-/**
- * Replace a leading `~` with the host user's home directory in a caller-supplied path.
- * `~/` is recognized on every platform and `~\` only on Windows; `~user` and later `~`
- * segments stay literal. The rest of the spelling is kept so parent traversal still resolves physically.
- * @param path - requested path from a model, plugin, or other caller; never a directory entry name.
- * @returns the path with its home prefix replaced, or `path` unchanged.
- */
-export function expandHomePrefix(path: string): string {
-  /* v8 ignore next -- Native Windows tests cover the `~\` prefix; POSIX keeps it literal. */
-  if (path === '~' || path.startsWith('~/') || (process.platform === 'win32' && path.startsWith('~\\'))) return `${homedir()}${path.slice(1)}`
-  return path
-}
-
-/**
- * Anchor a path using native drive semantics and POSIX physical parent traversal.
- * @param cwd - provider base directory for relative paths.
- * @param path - non-empty requested path.
- * @returns absolute display spelling shared by target resolution and no-follow metadata.
- */
-export function localDisplayPath(cwd: string, path: string): string {
-  const absoluteCwd = isAbsolute(cwd) ? cwd : `${process.cwd()}${sep}${cwd}`
-  const raw = isAbsolute(path) ? path : `${absoluteCwd}${sep}${path}`
-  const physicalSpelling = /(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(raw) ? raw : resolve(cwd, path)
-  /* v8 ignore next -- Native Windows tests cover DOS drive-relative resolution; POSIX preserves physical traversal. */
-  return process.platform === 'win32' ? resolve(cwd, path) : physicalSpelling
-}
-
-/**
- * Resolve a path to its absolute display path and realpath identity. For a missing target,
- * realpath the nearest existing ancestor and append the missing suffix, preserving identity
- * across symlinked ancestors before and after creation.
- * @param cwd - base directory a relative `path` resolves against.
- * @param path - absolute or relative path; empty/whitespace-only throws `FS_NOT_FOUND`.
- * @returns the absolute display path plus the realpath-derived stable target key.
- */
-export async function resolveLocalTarget(cwd: string, path: string): Promise<LocalTarget> {
-  if (path.trim().length === 0) throw new FsError('file_path must be a non-empty string', 'FS_NOT_FOUND')
-  const displayPath = localDisplayPath(cwd, path)
-  try {
-    // Prefer the file's own realpath (resolves a symlinked file to its target).
-    return { displayPath, targetKey: brandString<FsTargetKey>(await realpath(displayPath)) }
-  } catch (error: unknown) {
-    // A path component is a file, not a directory (e.g. "afile/child.txt" where
-    // "afile" is a regular file): the target can neither exist nor be created,
-    // so surface the structured taxonomy instead of a raw Node ENOTDIR.
-    /* v8 ignore next -- Windows reports this case as ENOENT and repairs it in the ancestor walk below. */
-    if (isENOTDIR(error)) throw new FsError(`cannot resolve "${displayPath}": a parent path segment is not a directory`, 'FS_NOT_FOUND')
-    if (!isENOENT(error)) throw fsErrorFromErrno('resolve', displayPath, error)
-  }
-  // File absent: realpath the nearest existing ancestor and re-append the
-  // missing suffix (the file basename plus any not-yet-created intermediate
-  // dirs), so the key is stable across creation of those dirs.
-  const missing = [basename(displayPath)]
-  let ancestor = dirname(displayPath)
-  while (true) {
-    try {
-      const realAncestor = await realpath(ancestor)
-      /* v8 ignore next -- POSIX rejects this traversal; Windows normalizes parent segments before filesystem lookup. */
-      if (missing.includes('..')) throw new FsError(`cannot resolve "${displayPath}": parent traversal crosses a missing directory`, 'FS_NOT_FOUND')
-      // On Windows, realpath of a regular file succeeds where POSIX returns
-      // ENOTDIR (the OS reports ENOENT for `regular-file/child`, not ENOTDIR).
-      // Stat the ancestor to restore the semantic distinction: a non-directory
-      // ancestor means the target passes through a file and can never be created.
-      /* v8 ignore start -- native Windows coverage exercises this repair; POSIX reports ENOTDIR before this point. */
-      if (process.platform === 'win32') {
-        const parentInfo = await stat(realAncestor)
-        if (!parentInfo.isDirectory()) {
-          throw new FsError(`cannot resolve "${displayPath}": a parent path segment is not a directory`, 'FS_NOT_FOUND')
-        }
-      }
-      /* v8 ignore stop */
-      return { displayPath, targetKey: brandString<FsTargetKey>(join(realAncestor, ...missing)) }
-    } catch (error: unknown) {
-      /* v8 ignore next -- native Windows coverage exercises the FsError raised by the repair above. */
-      if (error instanceof FsError) throw error
-      /* v8 ignore next -- needs an ancestor realpath fault after the full path reported ENOENT. */
-      if (!isENOENT(error)) throw fsErrorFromErrno('resolve', displayPath, error)
-      const parent = dirname(ancestor)
-      /* v8 ignore next -- the filesystem root always realpaths, so the walk terminates before parent === ancestor. */
-      if (parent === ancestor) return { displayPath, targetKey: brandString<FsTargetKey>(displayPath) }
-      missing.unshift(basename(ancestor))
-      ancestor = parent
-    }
-  }
-}
-
 function pathType(info: Stats | BigIntStats): PathInfo['type'] {
   if (info.isFile()) return 'file'
   /* v8 ignore else -- Windows has no special-entry fixture for the non-directory branch. */
   if (info.isDirectory()) return 'directory'
   /* v8 ignore next -- the corresponding special-entry return is covered on POSIX. */
   return 'other'
-}
-
-function pathLinkType(info: Stats | BigIntStats): PathLinkInfo['type'] {
-  if (info.isSymbolicLink()) return 'symlink'
-  return pathType(info)
 }
 
 async function probeStats<T extends Stats | BigIntStats>(
@@ -278,78 +167,6 @@ export async function probe(absolutePath: string): Promise<PathInfo | null> {
     type: pathType(info),
     size: Number(info.size),
   }
-}
-
-/**
- * Probe a path without following the final symlink component.
- * @param absolutePath - the path entry to inspect with `lstat` semantics.
- * @returns path-entry metadata, or null when the entry is absent.
- */
-export async function probeNoFollow(absolutePath: string): Promise<PathLinkInfo | null> {
-  const info = await probeStats(absolutePath, path => lstat(path, { bigint: true }))
-  if (!info) return null
-  return {
-    version: versionOf(info),
-    mode: Number(info.mode & 0o777n),
-    type: pathLinkType(info),
-    size: Number(info.size),
-  }
-}
-
-// --- Directory listing ---
-
-async function resolveListedChildTarget(parent: LocalTarget, name: string): Promise<LocalTarget> {
-  const identity = await resolveLocalTarget(parent.targetKey, name)
-  return { displayPath: localDisplayPath(parent.displayPath, name), targetKey: identity.targetKey }
-}
-
-/**
- * List direct children of a directory in stable name order. Each child includes
- * a resolved target plus stat metadata when still available; file contents are
- * never read.
- * @param target - the resolved directory to list; a missing or non-directory target throws.
- * @param signal - aborts the listing, checked between children (`FS_ABORTED`).
- * @returns one entry per direct child, sorted by name.
- */
-export async function listDirectory(target: LocalTarget, signal?: AbortSignal): Promise<LocalDirEntry[]> {
-  throwIfAborted(signal, 'list')
-  let info: PathInfo | null
-  try {
-    info = await probe(target.targetKey)
-  } catch (error: unknown) {
-    throw fsErrorFromErrno('list', target.displayPath, error)
-  }
-  if (!info) throw new FsError(`cannot list "${target.displayPath}": not found`, 'FS_NOT_FOUND')
-  if (info.type !== 'directory') throw new FsError(`cannot list "${target.displayPath}": not a directory`, 'FS_NOT_DIRECTORY')
-
-  let entries: Dirent[]
-  try {
-    entries = await readdir(target.targetKey, { withFileTypes: true, encoding: 'utf8' })
-  } catch (error: unknown) {
-    /* v8 ignore next -- requires permission/kernel failure from readdir after a successful directory stat. */
-    throw fsErrorFromErrno('list', target.displayPath, error)
-  }
-  throwIfAborted(signal, 'list')
-
-  const result: LocalDirEntry[] = []
-  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-    throwIfAborted(signal, 'list')
-    try {
-      const childTarget = await resolveListedChildTarget(target, entry.name)
-      const childInfo = await probe(childTarget.targetKey)
-      result.push({
-        name: entry.name,
-        type: childInfo?.type ?? 'other',
-        target: childTarget,
-        ...(childInfo ? { version: childInfo.version } : {}),
-        ...(childInfo?.type === 'file' ? { size: childInfo.size } : {}),
-      })
-    } catch (error: unknown) {
-      throw fsErrorFromErrno('list', localDisplayPath(target.displayPath, entry.name), error)
-    }
-    throwIfAborted(signal, 'list')
-  }
-  return result
 }
 
 // --- Reading ---
@@ -449,54 +266,6 @@ export async function readWholeText(
     throw new FsError(`cannot read "${target.displayPath}": binary file`, 'FS_NOT_TEXT')
   }
   return decodeWholeFile(raw, target.displayPath, 'read', encodingOptions).text
-}
-
-/**
- * Read a whole regular file as raw bytes with no decoding or binary rejection.
- * `maxBytes` bounds the complete content: the stat size short-circuits an
- * oversized file before any content I/O, and the stream reads at most one byte
- * beyond the cap so a file growing after stat cannot cause unbounded buffering.
- * @param target - the resolved file to read.
- * @param signal - aborts the read (`FS_ABORTED`).
- * @param maxBytes - inclusive byte cap on the complete content (`FS_TOO_LARGE`).
- * @param internals - test seam for a deterministic post-stat growth race.
- * @returns the full raw content, at most `maxBytes` long.
- */
-export async function readWholeBytes(
-  target: LocalTarget,
-  signal: AbortSignal | undefined,
-  maxBytes: number,
-  internals: FsIoInternals = {},
-): Promise<Uint8Array> {
-  const info = await statRegularFile(target, 'read', signal)
-  if (info.size > maxBytes) {
-    throw new FsError(`cannot read "${target.displayPath}": ${info.size} bytes exceeds the ${maxBytes}-byte limit`, 'FS_TOO_LARGE')
-  }
-  await internals.inspectReadBytesAfterStat?.(target.displayPath)
-  const stream = createReadStream(target.targetKey, {
-    end: maxBytes,
-    ...signal ? { signal } : {},
-  })
-  /* jscpd:ignore-start */
-  // The shared bounded-read operation maps read faults the same way; this legacy
-  // path keeps its own limit check while collecting the stream.
-  const chunks: Buffer[] = []
-  let bytes = 0
-  try {
-    for await (const chunk of stream as AsyncIterable<Buffer>) {
-      bytes += chunk.length
-      if (bytes > maxBytes) {
-        throw new FsError(`cannot read "${target.displayPath}": content exceeds the ${maxBytes}-byte limit`, 'FS_TOO_LARGE')
-      }
-      chunks.push(chunk)
-    }
-  } catch (error: unknown) {
-    /* v8 ignore next -- a mid-stream abort needs cancellation racing an active read; pre-abort is deterministic. */
-    if (isAbortError(error)) throw new FsError('read aborted', 'FS_ABORTED')
-    throw fsErrorFromErrno('read', target.displayPath, error)
-  }
-  return Buffer.concat(chunks, bytes)
-  /* jscpd:ignore-end */
 }
 
 /**

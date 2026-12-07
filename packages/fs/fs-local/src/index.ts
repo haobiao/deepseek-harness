@@ -334,6 +334,7 @@ export class LocalFileSystem extends FileSystem {
       try {
         await removeFile(source.targetKey, source.displayPath, this.internals)
       } catch (error) {
+        /* v8 ignore next 2 -- removeFile always wraps failures in FsError; the raw throw guards a future seam. */
         if (!(error instanceof FsError)) throw error
         return { sourceBefore, destination: outcome, sourceDeleted: false, sourceFailure: { code: error.code, message: error.message } }
       }

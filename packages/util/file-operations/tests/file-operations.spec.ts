@@ -82,6 +82,17 @@ describe('fileOperation', () => {
     expect(await fileOperation({ op: 'lstat', path: entry, cwd: undefined }, { ...machine(dir), fs: machineFs })).toMatchObject({ type })
   })
 
+  it('reports a non-permission delete failure whose error carries no string message', async (context) => {
+    const dir = await testDirectory(context)
+    const file = path.join(dir, 'a.txt')
+    await writeFile(file, 'a')
+    // A guard or environment error from another realm may arrive without an Error prototype.
+    const failure = { message: 42 }
+    const env = machine(dir, { removeFile: async () => { throw failure } })
+    await expect(fileOperation({ op: 'delete', path: file, display: file, expected: undefined, basisMaxBytes: 0 }, env))
+      .rejects.toMatchObject({ code: 'FS_IO_ERROR', message: `cannot delete "${file}": [object Object]` })
+  })
+
   it('resolves a relative path against the machine directory when the request names none', async (context) => {
     const dir = await testDirectory(context)
     const file = path.join(dir, 'a.txt')
@@ -239,6 +250,14 @@ describe('fileOperations', () => {
     const files = fileOperations(runnerIn(dir), { ...options, cwd: undefined })
     expect(await files.resolve('~/a.txt')).toMatchObject({ displayPath: path.join(dir, '~', 'a.txt') })
     expect(await files.lstat('~/a.txt')).toBeUndefined()
+  })
+
+  it('resolves with a per-call cwd and with the configured cwd', async (context) => {
+    const dir = await testDirectory(context)
+    const files = fileOperations(runnerIn(dir), { ...options, cwd: dir })
+    expect((await files.resolve('a.txt')).displayPath).toBe(path.join(dir, 'a.txt'))
+    expect((await files.resolve('b.txt', { cwd: dir })).displayPath).toBe(path.join(dir, 'b.txt'))
+    expect((await files.resolve('c.txt', {})).displayPath).toBe(path.join(dir, 'c.txt'))
   })
 
   it('refuses a move onto its own target before running an operation', async (context) => {
