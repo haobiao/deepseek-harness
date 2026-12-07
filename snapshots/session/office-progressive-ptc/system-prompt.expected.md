@@ -295,6 +295,8 @@ interface ToolOutputMap {
     path: string;
     before: string;
     after: string;
+    /** Present only when old_string matched after a whitespace or punctuation normalization. */
+    matchStrategy?: string;
   };
   get_goal: {
     goal: null;
@@ -846,6 +848,8 @@ interface ToolOutputMap {
     path: string;
     before: string;
     after: string;
+    /** Present only when old_string matched after a whitespace or punctuation normalization. */
+    matchStrategy?: string;
   };
   get_goal: {
     goal: null;
