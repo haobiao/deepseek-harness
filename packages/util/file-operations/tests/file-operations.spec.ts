@@ -260,6 +260,17 @@ describe('fileOperations', () => {
     expect((await files.resolve('c.txt', {})).displayPath).toBe(path.join(dir, 'c.txt'))
   })
 
+  it('reports no source diff basis when the moved content exceeds it', async (context) => {
+    const dir = await testDirectory(context)
+    const file = path.join(dir, 'a.txt')
+    await writeFile(file, 'long content')
+    const files = fileOperations(runnerIn(dir), { ...options, cwd: dir, basisMaxBytes: 4 })
+    const source = await files.resolve('a.txt')
+    const destination = await files.resolve('b.txt')
+    expect((await files.moveFile(source, destination, {})).sourceBefore).toBeNull()
+    expect(await readFile(path.join(dir, 'b.txt'), 'utf8')).toBe('long content')
+  })
+
   it('refuses a move onto its own target before running an operation', async (context) => {
     const dir = await testDirectory(context)
     const requests: FileOperationRequest[] = []
