@@ -66,7 +66,7 @@ export function connectDesktopWelcome(
     } catch (error) {
       // Name the request: a bare `fetch failed` leaves the crash report unable
       // to tell an authentication socket failure from a later metadata poll.
-      throw new Error(`desktop welcome: ${method} request failed`, { cause: error })
+      throw /* plain-error: a fetch failure carries no coded HarnessError; the transport cause is attached. */ new Error(`desktop welcome: ${method} request failed`, { cause: error })
     }
     if (!response.ok) throw new Error('desktop welcome: Web request failed')
     const envelope: unknown = await response.json()

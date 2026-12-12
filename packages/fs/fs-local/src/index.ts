@@ -126,7 +126,7 @@ export class LocalFileSystem extends FileSystem {
     if (!Number.isSafeInteger(resolved.encodingSampleBytes)
       || resolved.encodingSampleBytes <= 0
       || resolved.encodingSampleBytes > MAX_ENCODING_SAMPLE_BYTES) {
-      throw new Error(`fs-local: encodingSampleBytes must be a positive safe integer no greater than ${MAX_ENCODING_SAMPLE_BYTES}`)
+      throw /* plain-error: constructor-time config validation has no HarnessError code. */ new Error(`fs-local: encodingSampleBytes must be a positive safe integer no greater than ${MAX_ENCODING_SAMPLE_BYTES}`)
     }
     this.config = resolved
     this.encodingOptions = {

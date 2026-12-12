@@ -42,7 +42,7 @@ export interface DetectedTextEncoding {
  * replacement byte — would corrupt a legacy file on an edit that only touched
  * one line, so the write is refused instead.
  */
-export class UnencodableTextError extends Error {
+export class UnencodableTextError extends /* plain-error: encoding failures are internal decoding facts, not coded tool failures. */ Error {
   /** The charset that cannot represent {@link rune}. */
   readonly encoding: TextEncoding
   /** The first character the charset cannot represent. */
@@ -63,7 +63,7 @@ export class UnencodableTextError extends Error {
  * Bytes that are neither valid UTF-8 nor restorable by a supported charset, or
  * a truncated trailing sequence the caller asked to decode anyway.
  */
-export class UndecodableTextError extends Error {
+export class UndecodableTextError extends /* plain-error: encoding failures are internal decoding facts, not coded tool failures. */ Error {
   constructor(message: string) {
     super(message)
     this.name = 'UndecodableTextError'
