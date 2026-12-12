@@ -11,10 +11,12 @@
     { "path": "../../../vendor/schemastery" },
     { "path": "../../fs/fs" },
     { "path": "../../fs/fs-local" },
-    { "path": "../../fs/fs-env" },
-    { "path": "../../experimental/environment" },
+    { "path": "../../fs/fs-exec-host" },
+    { "path": "../../experimental/exec-host" },
+    { "path": "../../util/file-operations" },
     { "path": "../../util/home-paths" },
     { "path": "../../util/text-encoding" },
-    { "path": "../skill" }
+    { "path": "../skill" },
+    { "path": "../../experimental/tool-exec-host" }
   ]
 }
