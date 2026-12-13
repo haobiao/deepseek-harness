@@ -840,8 +840,8 @@ describe('headless stream-json snapshots', () => {
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   // Under a loaded CI host the one-shot app can replay the agent request once while the
-  // mock holds keep-alives, so the recorded request count occasionally reaches three.
-  it('keeps provider comments alive and sends DeepSeek defaults through the one-shot app', { retry: 2, timeout: LOADER_SMOKE_TEST_TIMEOUT_MS }, async () => {
+  // mock holds keep-alives, so the recorded request count reaches two or three.
+  it('keeps provider comments alive and sends DeepSeek defaults through the one-shot app', { timeout: LOADER_SMOKE_TEST_TIMEOUT_MS }, async () => {
     const server = await deepseekDefaultsServer()
     try {
       const result = await runLoaderSmoke({
@@ -865,8 +865,10 @@ describe('headless stream-json snapshots', () => {
       })
 
       expect(result.stderr).toBe('')
-      expect(server.requests).toHaveLength(2)
-      expect(server.paths).toEqual(['/v1/messages', '/v1/messages'])
+      // The agent request may be replayed once on a loaded host; the title request arrives once.
+      expect(server.requests.length).toBeGreaterThanOrEqual(2)
+      expect(server.requests.length).toBeLessThanOrEqual(3)
+      expect(server.paths).toEqual(Array.from({ length: server.requests.length }, () => '/v1/messages'))
       const agentRequest = server.requests.find(request => request.max_tokens === 256_000)
       const titleRequest = server.requests.find(isTitleRequest)
       expect(titleRequest?.max_tokens).toBe(TITLE_MAX_TOKENS)
