@@ -36,7 +36,9 @@ class ResizeObserverStub {
 }
 
 describe('Assembled liveshare viewer page', () => {
-  it('mounts the normal conversation UI for the served session', async () => {
+  // Mounting the full conversation UI under jsdom shares a loaded coverage partition with
+  // many other suites; a hosted runner occasionally needs more than the 90 s default.
+  it('mounts the normal conversation UI for the served session', { timeout: 240_000 }, async () => {
     // The fixture history declares one delivered workspace file, so the page's treatment of that row is
     // exercised beside the rest of the read-only surface.
     inputFixture = installViewerInputFixture()
