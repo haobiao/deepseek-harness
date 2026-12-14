@@ -37,8 +37,8 @@ class ResizeObserverStub {
 
 describe('Assembled liveshare viewer page', () => {
   // Mounting the full conversation UI under jsdom shares a loaded coverage partition with
-  // many other suites; a hosted runner occasionally needs more than the 90 s default.
-  it('mounts the normal conversation UI for the served session', { timeout: 240_000 }, async () => {
+  // many other suites; a hosted runner occasionally needs more than the 120 s budget.
+  it('mounts the normal conversation UI for the served session', async () => {
     // The fixture history declares one delivered workspace file, so the page's treatment of that row is
     // exercised beside the rest of the read-only surface.
     inputFixture = installViewerInputFixture()
@@ -185,5 +185,5 @@ describe('Assembled liveshare viewer page', () => {
     expect(fileLinks.length).toBeGreaterThan(0)
     await act(async () => { fireEvent.click(fileLinks[0] as HTMLButtonElement) })
     expect(reported.mock.calls.filter(([message]) => String(message).startsWith('[session-status]'))).toEqual([])
-  }, 120_000)
+  }, 240_000)
 })
