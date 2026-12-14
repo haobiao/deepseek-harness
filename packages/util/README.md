@@ -52,6 +52,7 @@ Each package provides one primitive or one data set; open a package page for how
 | [`output-retention/`](output-retention/README.md) | Bounds model-facing output and reports exact omission metadata |
 | [`time/`](time/README.md) | Parses strict instants, local calendars, and caller-reported IANA zones, and holds a millisecond span |
 | [`timeout/`](timeout/README.md) | Deadline arithmetic, signal fusion, and timeout-versus-cancel classification |
+| [`text-encoding/`](text-encoding/README.md) | Detects and preserves GB18030/GBK text encodings alongside UTF-8, including boundary-safe streaming decoders |
 
 -----
 

@@ -52,6 +52,7 @@ kind: "package-group"
 | [`output-retention/`](output-retention/README.zh.md) | 限制面向模型的输出并报告精确的省略元数据 |
 | [`time/`](time/README.zh.md) | 解析严格的时刻、本地日历与调用方所报的 IANA 时区，并持有毫秒精度的时间段 |
 | [`timeout/`](timeout/README.zh.md) | 截止时间运算、信号融合与超时和取消分类 |
+| [`text-encoding/`](text-encoding/README.zh.md) | 在 UTF-8 之外检测并保留 GB18030/GBK 文本编码，包含跨块边界的流式解码器 |
 
 -----
 
