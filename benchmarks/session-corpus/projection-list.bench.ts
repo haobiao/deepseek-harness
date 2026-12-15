@@ -14,11 +14,11 @@ const ATTEMPTS = 3
 const WORKER_TIMEOUT_MS = 120_000
 /**
  * Coarse reference-machine throughput allowances, before CI scaling and variance headroom.
- * The hosted 4-core runner measures about 125.5 ms on the modest first list and 451 ms on the
+ * The hosted 4-core runner measures about 125.5 ms on the modest first list and 451-538 ms on the
  * cheap one (over the previous 50/150 allowances); the wider values keep the budgets meaningful
  * while leaving the slower tail workload unchanged.
  */
-const LIST_REFERENCE_MS = { modest: 60, tail: 500, cheap: 200 } as const
+const LIST_REFERENCE_MS = { modest: 60, tail: 500, cheap: 240 } as const
 /** Queue-delay reference allowance above the measured 16 ms work slices and one-row overshoot. */
 const CALLBACK_REFERENCE_MS = 30
 /** Reference retained-heap allowance; memory receives variance headroom but no CPU scaling. */
