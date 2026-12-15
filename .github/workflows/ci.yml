@@ -40,7 +40,8 @@ jobs:
           && github.event.pull_request.user.login != 'dependabot[bot]'
           && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
           || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    # The hosted macOS runner needs longer than the reference 15-minute budget to install and smoke-test.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
         with:

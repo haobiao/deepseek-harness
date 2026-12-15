@@ -487,5 +487,5 @@ describe('math among other Markdown', () => {
       expect(performance.now() - startedAt).toBeLessThan(budgetMs)
     }
     // The bound is per opener; coverage instrumentation takes the whole loop past the default test timeout.
-  }, 30_000)
+  }, 120_000)
 })
