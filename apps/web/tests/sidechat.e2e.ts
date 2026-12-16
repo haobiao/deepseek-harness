@@ -182,7 +182,8 @@ describe('web e2e: side conversations', () => {
       await expect.poll(() => page.locator('[data-sidechat]').count()).toBe(1)
       await mainEditable.fill('/side')
       await mainEditable.press('Enter')
-      await expect.poll(() => allSideTabs.count()).toBe(expectedTotal)
+      // Creating the side conversation spans the Host round trip; a loaded runner can exceed the 1 s default poll.
+      await expect.poll(() => allSideTabs.count(), { timeout: 15_000 }).toBe(expectedTotal)
       await expect.poll(() => mainEditable.textContent()).toBe('')
     }
     expect(await allSideTabs.count()).toBe(6)
