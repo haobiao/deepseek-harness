@@ -327,9 +327,6 @@ jobs:
     permissions:
       contents: write
       actions: read
-      # Creating the release tag on a commit that touched .github/workflows
-      # requires the workflows permission, otherwise GitHub answers 403.
-      workflows: write
     env:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.resolve.outputs.tag }}
@@ -469,7 +466,11 @@ jobs:
       - name: Create or replace the versioned release
         id: release
         env:
-          GH_TOKEN: ${{ github.token }}
+          # GITHUB_TOKEN cannot create a tag on a commit that changed
+          # .github/workflows (GitHub answers 403 "Resource not accessible by
+          # integration" even with contents: write). Release creation may need
+          # to create such a tag, so use the repository's sync token when set.
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
           DMG_PATH: ${{ steps.verify.outputs.dmg }}
           BLOCKMAP_PATH: ${{ steps.verify.outputs.blockmap }}
           CHECKSUMS_PATH: ${{ steps.verify.outputs.checksums }}
