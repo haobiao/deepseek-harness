@@ -146,9 +146,14 @@ jobs:
             echo "::error::invalid attempt '$attempt'"
             exit 1
           fi
-          conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt" --jq '.conclusion')
-          if [ "$conclusion" != "success" ]; then
-            echo "::error::run $run_id attempt $attempt concluded '$conclusion'"
+          # The packaging job may have succeeded even when a later publication
+          # job in the same run failed; only the package job decides whether the
+          # artifact is complete.
+          package_conclusion=$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100" \
+            | jq -r '[.[].jobs[] | select(.name == "package") | .conclusion] | if length == 1 then .[0] else "missing" end')
+          if [ "$package_conclusion" != "success" ]; then
+            echo "::error::run $run_id attempt $attempt package job concluded '$package_conclusion'"
             exit 1
           fi
           # Exactly one unexpired hosted unsigned artifact for that attempt.
