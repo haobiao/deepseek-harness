@@ -1,0 +1,386 @@
+name: Publish unsigned macOS x64 release
+
+# Publishes an unsigned macOS x64 Desktop disk image (.dmg) built on a hosted
+# Intel runner to GitHub Releases.
+#
+# One product version owns exactly one Release in this family: the tag is fixed
+# to `macos-unsigned-v<productVersion>`, so GitHub itself rejects a second
+# Release for the same version. Later builds of the same version replace the
+# assets in place, which keeps the Release URL stable.
+#
+# A manual dispatch always compiles a fresh disk image on master first: it never
+# reuses an older artifact. The build is unsigned (ad-hoc signing only), skips
+# notarization, and is intended for internal testing.
+on:
+  workflow_dispatch:
+    inputs:
+      build_version:
+        description: '构建版本号：留空使用产品版本（例如 0.3.0-rc.3）'
+        type: string
+        default: ''
+        required: false
+      replace_assets:
+        description: '同版本 Release 已存在时替换安装包资产'
+        type: boolean
+        required: false
+        default: true
+      draft:
+        description: '创建为草稿 Release'
+        type: boolean
+        required: false
+        default: false
+      prerelease:
+        description: '标记为预发布'
+        type: boolean
+        required: false
+        default: true
+      dry_run:
+        description: '只做校验并打印结果，不创建或修改 Release'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: publish-unsigned-macos-release
+  cancel-in-progress: false
+
+env:
+  # Experimental TypeScript compiler switch (docs/development.md#typescript-project-layout).
+  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
+
+jobs:
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    outputs:
+      product-version: ${{ steps.version.outputs.product-version }}
+      build-version: ${{ steps.version.outputs.build-version }}
+      tag: ${{ steps.version.outputs.tag }}
+      commit: ${{ steps.version.outputs.commit }}
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+      PACKAGE_BUILD_VERSION: ${{ inputs.build_version }}
+    steps:
+      # A Release built from a branch is not attributable to a versioned
+      # source; require master, exactly like the other publication workflows.
+      - name: Require master dispatch
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "::error::unsigned macOS publication must be dispatched from master (got $GITHUB_REF)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          clean: true
+
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+
+      - name: Derive product version, build version and fixed release tag
+        id: version
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require('node:fs')
+          const cp = require('node:child_process')
+          const version = (path) => JSON.parse(fs.readFileSync(path, 'utf8')).version
+          const desktop = version('apps/desktop/package.json')
+          const root = version('package.json')
+          if (desktop !== root) {
+            throw new Error(`root and desktop versions differ: ${root} vs ${desktop}`)
+          }
+          if (!/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(desktop)) {
+            throw new Error(`unsupported product version: ${desktop}`)
+          }
+          const requested = (process.env.PACKAGE_BUILD_VERSION || '').trim()
+          const buildVersion = requested || desktop
+          if (!/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(buildVersion) ||
+              (buildVersion !== desktop && !buildVersion.startsWith(desktop + '.'))) {
+            throw new Error(`build version ${buildVersion} must equal or extend product version ${desktop}`)
+          }
+          const commit = cp.execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `product-version=${desktop}\nbuild-version=${buildVersion}\ntag=macos-unsigned-v${desktop}\ncommit=${commit}\n`,
+          )
+          NODE
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check packaging configuration and toolchain
+        env:
+          BUILD_VERSION: ${{ steps.version.outputs.build-version }}
+        run: pnpm run package:desktop:mac:x64:unsigned --check --build-version "$BUILD_VERSION"
+
+      - name: Build unsigned macOS x64 Desktop disk image
+        env:
+          BUILD_VERSION: ${{ steps.version.outputs.build-version }}
+        run: pnpm run package:desktop:mac:x64:unsigned --build-version "$BUILD_VERSION"
+
+      - name: Verify unsigned DMG
+        run: |
+          set -euo pipefail
+          artifacts='apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts'
+          dmg=$(find "$artifacts" -maxdepth 1 -type f -name '*.dmg' -print -quit)
+          if [ -z "$dmg" ]; then
+            echo "::error::no unsigned DMG was produced in $artifacts"
+            exit 1
+          fi
+          name=$(basename "$dmg")
+          if [[ ! "$name" =~ ^deepseek-harness-(.+)-mac-x64-unsigned\.dmg$ ]]; then
+            echo "::error::unexpected unsigned DMG name: $name"
+            exit 1
+          fi
+          hdiutil verify "$dmg"
+          app=$(find "$artifacts" -maxdepth 3 -type d -name 'DeepSeek Harness.app' -print -quit)
+          if [ -z "$app" ]; then
+            echo "::error::no packaged application bundle was produced in $artifacts"
+            exit 1
+          fi
+          signature=$(codesign -dv --verbose=2 "$app" 2>&1 || true)
+          if ! grep -q 'Signature=adhoc' <<<"$signature"; then
+            echo "::error::expected an ad-hoc signed unsigned desktop bundle, got:"
+            echo "$signature"
+            exit 1
+          fi
+          stat -c '%s %n' "$dmg" 2>/dev/null || stat -f '%z %N' "$dmg"
+
+      - name: Retain packaging diagnostics
+        continue-on-error: true
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: macos-x64-unsigned-package-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: ${{ github.workspace }}/apps/desktop/.desktop-build/packaging-runs/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload disk image
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: macos-x64-unsigned-hosted-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/*.dmg
+            apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/*.dmg.blockmap
+            apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/builder-debug.yml
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TAG: ${{ needs.package.outputs.tag }}
+      PRODUCT_VERSION: ${{ needs.package.outputs.product-version }}
+      BUILD_VERSION: ${{ needs.package.outputs.build-version }}
+      PACKAGE_COMMIT: ${{ needs.package.outputs.commit }}
+      PACKAGE_RUN_ID: ${{ github.run_id }}
+      PACKAGE_ATTEMPT: ${{ github.run_attempt }}
+      PACKAGE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+      REPLACE_ASSETS: ${{ inputs.replace_assets }}
+      DRAFT: ${{ inputs.draft }}
+      PRERELEASE: ${{ inputs.prerelease }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: macos-x64-unsigned-hosted-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned-release
+
+      - name: Verify disk image is an unsigned macOS x64 build
+        id: verify
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/unsigned-release"
+          count=$(find "$dir" -maxdepth 1 -type f -name '*.dmg' | wc -l)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::expected exactly one DMG in the artifact, found $count"
+            find "$dir" -maxdepth 1 -type f -printf '  found: %f\n' || true
+            exit 1
+          fi
+          dmg=$(find "$dir" -maxdepth 1 -type f -name '*.dmg' -print -quit)
+          name=$(basename "$dmg")
+          if [[ ! "$name" =~ ^deepseek-harness-(.+)-mac-x64-unsigned\.dmg$ ]]; then
+            echo "::error::artifact is not an unsigned macOS x64 disk image: $name"
+            exit 1
+          fi
+          buildVersion="${BASH_REMATCH[1]}"
+          if [[ "$buildVersion" != "$PRODUCT_VERSION" && "$buildVersion" != "$PRODUCT_VERSION".* ]]; then
+            echo "::error::disk image version $buildVersion does not extend product version $PRODUCT_VERSION"
+            exit 1
+          fi
+          if [[ "$buildVersion" != "$BUILD_VERSION" ]]; then
+            echo "::error::disk image version $buildVersion does not match requested build version $BUILD_VERSION"
+            exit 1
+          fi
+          size=$(stat -c%s "$dmg")
+          if [ "$size" -lt 52428800 ]; then
+            echo "::error::disk image is unexpectedly small: $size bytes"
+            exit 1
+          fi
+          # UDIF disk images end with a 512-byte trailer that starts with "koly".
+          if [ "$(tail -c 512 "$dmg" | head -c 4)" != "koly" ]; then
+            echo "::error::disk image lacks the UDIF trailer"
+            exit 1
+          fi
+          hash=$(sha256sum "$dmg" | awk '{print $1}')
+          checksums="$dir/SHA256SUMS"
+          printf '%s  %s\n' "$hash" "$name" > "$checksums"
+          blockmap="$dmg.blockmap"
+          if [ -f "$blockmap" ]; then
+            echo "blockmap=$blockmap" >> "$GITHUB_OUTPUT"
+          else
+            echo "blockmap=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+          echo "dmg-name=$name" >> "$GITHUB_OUTPUT"
+          echo "checksums=$checksums" >> "$GITHUB_OUTPUT"
+          echo "build-version=$buildVersion" >> "$GITHUB_OUTPUT"
+          echo "sha256=$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Reject a conflicting release for the same version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          releases=$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          own=$(jq -r --arg tag "$TAG" \
+            '[.[][] | select(.tag_name == $tag)] | .[0].html_url // empty' <<<"$releases")
+          # A release outside the unsigned families (for example a signed dsh-v*
+          # or v* release) still owns the version: replacing its assets would
+          # delete the installer it published, so refuse instead. The Windows
+          # unsigned family is a deliberate sibling release, not a conflict.
+          conflict=$(jq -r --arg version "$PRODUCT_VERSION" --arg tag "$TAG" \
+            '[.[][] | select(.tag_name != $tag)
+               | select((.tag_name | startswith("win-unsigned-")) | not)
+               | select((.tag_name | sub("^macos-unsigned-"; "") | sub("^dsh-v"; "") | sub("^v"; "")) == $version)]
+             | .[0].tag_name // empty' <<<"$releases")
+
+          if [ -n "$conflict" ]; then
+            echo "::error::release $conflict already owns version $PRODUCT_VERSION outside the unsigned families; bump the product version"
+            exit 1
+          fi
+          if [ -n "$own" ]; then
+            if [ "$REPLACE_ASSETS" != "true" ]; then
+              echo "::error::release for version $PRODUCT_VERSION already exists at $own; enable replace_assets to update it in place"
+              exit 1
+            fi
+            echo "::notice::replacing installer assets of existing release $own"
+          elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::tag $TAG exists without a release; delete the tag or bump the product version"
+            exit 1
+          fi
+
+      - name: Prepare release notes
+        id: notes
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          macOS x64 未签名桌面安装包（内部测试）。
+
+          - 产品版本：$PRODUCT_VERSION
+          - 构建版本：${{ steps.verify.outputs.build-version }}
+          - 打包运行：[$PACKAGE_RUN_ID attempt $PACKAGE_ATTEMPT]($PACKAGE_RUN_URL)
+          - 源码提交：$PACKAGE_COMMIT
+          - SHA256：${{ steps.verify.outputs.sha256 }}
+          - 签名状态：未签名（仅 ad-hoc 签名，未公证，不参与自动更新）
+
+          未签名包下载后会触发 macOS Gatekeeper 拦截，请右键“打开”或在“系统设置 → 隐私与安全性”中允许；
+          也可执行 \`xattr -dr com.apple.quarantine "/Applications/DeepSeek Harness.app"\` 后启动。
+          同一产品版本固定一个 Release，后续构建会替换这里的安装包。
+          EOF
+          echo "notes=$notes" >> "$GITHUB_OUTPUT"
+
+      - name: Create or replace the versioned release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DMG_PATH: ${{ steps.verify.outputs.dmg }}
+          BLOCKMAP_PATH: ${{ steps.verify.outputs.blockmap }}
+          CHECKSUMS_PATH: ${{ steps.verify.outputs.checksums }}
+          DMG_NAME: ${{ steps.verify.outputs.dmg-name }}
+          NOTES_PATH: ${{ steps.notes.outputs.notes }}
+        run: |
+          set -euo pipefail
+          title="macOS x64 未签名 v$PRODUCT_VERSION"
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "dry run: verified $DMG_NAME; would publish as $TAG"
+            echo "url=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          assets=("$DMG_PATH" "$CHECKSUMS_PATH")
+          if [ -n "$BLOCKMAP_PATH" ] && [ -f "$BLOCKMAP_PATH" ]; then
+            assets+=("$BLOCKMAP_PATH")
+          fi
+
+          if gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            if [ "$REPLACE_ASSETS" != "true" ]; then
+              echo "::error::release $TAG already exists; enable replace_assets to update it in place"
+              exit 1
+            fi
+            # Upload first, delete stale assets afterwards: the release never
+            # points at zero installers while being refreshed.
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            expected=("$DMG_NAME" "$DMG_NAME.blockmap" "SHA256SUMS")
+            while IFS= read -r asset; do
+              [ -n "$asset" ] || continue
+              case "$asset" in
+                *.dmg|*.dmg.blockmap) ;;
+                *) continue ;;
+              esac
+              keep=false
+              for value in "${expected[@]}"; do
+                if [ "$asset" = "$value" ]; then keep=true; break; fi
+              done
+              if [ "$keep" = false ]; then
+                gh release delete-asset "$TAG" "$asset" --yes
+              fi
+            done < <(gh release view "$TAG" --json assets --jq '.assets[].name')
+            gh release edit "$TAG" --title "$title" --notes-file "$NOTES_PATH"
+          else
+            args=(release create "$TAG" --target "$PACKAGE_COMMIT" --title "$title" --notes-file "$NOTES_PATH")
+            if [ "$DRAFT" = "true" ]; then args+=(--draft); fi
+            if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
+            gh "${args[@]}" "${assets[@]}"
+          fi
+
+          url=$(gh release view "$TAG" --json url --jq '.url')
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Summarize publication
+        run: |
+          {
+            echo "### 未签名 macOS x64 Desktop Release"
+            echo ""
+            echo "- 版本：$PRODUCT_VERSION"
+            echo "- tag：\`$TAG\`"
+            echo "- 资产：\`${{ steps.verify.outputs.dmg-name }}\`"
+            echo "- SHA256：\`${{ steps.verify.outputs.sha256 }}\`"
+            echo "- Release：${{ steps.release.outputs.url }}"
+            echo "- 模式：${{ inputs.dry_run && 'dry-run（未写入）' || (inputs.replace_assets && '创建或原地替换资产' || '仅创建') }}"
+            echo "- 打包运行：[$PACKAGE_RUN_ID]($PACKAGE_RUN_URL)"
+          } >> "$GITHUB_STEP_SUMMARY"
