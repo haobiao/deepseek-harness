@@ -8,14 +8,27 @@ name: Publish unsigned macOS x64 release
 # Release for the same version. Later builds of the same version replace the
 # assets in place, which keeps the Release URL stable.
 #
-# A manual dispatch always compiles a fresh disk image on master first: it never
-# reuses an older artifact. The build is unsigned (ad-hoc signing only), skips
-# notarization, and is intended for internal testing.
+# A manual dispatch without `package_run_id` always compiles a fresh disk image
+# on master first: it never reuses an older artifact implicitly. Supplying
+# `package_run_id` (and optionally `package_run_attempt`) publishes a verified
+# artifact from an explicit earlier packaging run instead. The build is unsigned
+# (ad-hoc signing only), skips notarization, and is intended for internal
+# testing.
 on:
   workflow_dispatch:
     inputs:
+      package_run_id:
+        description: '复用已有打包运行 ID：留空则在 master 重新编译；填写后跳过编译并发布该运行产物'
+        type: string
+        default: ''
+        required: false
+      package_run_attempt:
+        description: '复用打包运行的尝试次数；留空取该运行的最新尝试'
+        type: string
+        default: ''
+        required: false
       build_version:
-        description: '构建版本号：留空使用产品版本（例如 0.3.0-rc.3）'
+        description: '构建版本号：留空使用产品版本（例如 0.3.0-rc.3）；仅重新编译时生效'
         type: string
         default: ''
         required: false
@@ -53,22 +66,170 @@ env:
   DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
 
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      package-run-id: ${{ steps.run.outputs.package-run-id }}
+      attempt: ${{ steps.run.outputs.attempt }}
+      artifact-id: ${{ steps.run.outputs.artifact-id }}
+      artifact-name: ${{ steps.run.outputs.artifact-name }}
+      commit: ${{ steps.run.outputs.commit }}
+      product-version: ${{ steps.version.outputs.product-version }}
+      build-version: ${{ steps.version.outputs.build-version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      # A Release built from a branch is not attributable to a versioned
+      # source; require master, exactly like the other publication workflows.
+      - name: Require master dispatch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "::error::unsigned macOS publication must be dispatched from master (got $GITHUB_REF)"
+            exit 1
+          fi
+
+      - name: Resolve source run and artifact
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN_ID: ${{ inputs.package_run_id }}
+          REQUESTED_ATTEMPT: ${{ inputs.package_run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REQUESTED_RUN_ID// /}" ]; then
+            if [ -n "${REQUESTED_ATTEMPT// /}" ]; then
+              echo "::error::package_run_attempt requires package_run_id"
+              exit 1
+            fi
+            echo "package-run-id=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+            echo "artifact-name=macos-x64-unsigned-hosted-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+            echo "artifact-id=" >> "$GITHUB_OUTPUT"
+            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          run_id="$REQUESTED_RUN_ID"
+          if ! [[ "$run_id" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::invalid package_run_id '$run_id'"
+            exit 1
+          fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")
+          path=$(jq -r '.path' <<<"$run")
+          event=$(jq -r '.event' <<<"$run")
+          head_repo=$(jq -r '.head_repository.full_name // empty' <<<"$run")
+          branch=$(jq -r '.head_branch // empty' <<<"$run")
+          commit=$(jq -r '.head_sha' <<<"$run")
+          if [ "$path" != ".github/workflows/publish-unsigned-macos-release.yml" ]; then
+            echo "::error::run $run_id is not the macOS unsigned release workflow (path=$path)"
+            exit 1
+          fi
+          if [ "$event" != "workflow_dispatch" ]; then
+            echo "::error::run $run_id was not started by workflow_dispatch (event=$event)"
+            exit 1
+          fi
+          if [ "$head_repo" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::run $run_id belongs to $head_repo, not $GITHUB_REPOSITORY"
+            exit 1
+          fi
+          case "$branch" in
+            master|dsh-v*) ;;
+            *)
+              echo "::error::run $run_id was built from '$branch'; only master or dsh-v* qualify"
+              exit 1
+              ;;
+          esac
+          attempt="${REQUESTED_ATTEMPT:-$(jq -r '.run_attempt' <<<"$run")}"
+          if ! [[ "$attempt" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::invalid attempt '$attempt'"
+            exit 1
+          fi
+          conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt" --jq '.conclusion')
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::run $run_id attempt $attempt concluded '$conclusion'"
+            exit 1
+          fi
+          # Exactly one unexpired hosted unsigned artifact for that attempt.
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" \
+            | jq --arg id "$run_id" --arg attempt "$attempt" '
+                [.[].artifacts[]
+                 | select(.expired == false)
+                 | select(.name | startswith("macos-x64-unsigned-hosted-"))
+                 | select(.name | endswith("-\($id)-\($attempt)"))]' \
+            > "$RUNNER_TEMP/unsigned-artifacts.json"
+          count=$(jq 'length' "$RUNNER_TEMP/unsigned-artifacts.json")
+          if [ "$count" -ne 1 ]; then
+            jq -r '.[].name' "$RUNNER_TEMP/unsigned-artifacts.json" | sed 's/^/  found: /' || true
+            echo "::error::expected exactly one unsigned hosted artifact for run $run_id attempt $attempt, found $count (expired after 14 days?)"
+            exit 1
+          fi
+          echo "package-run-id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "attempt=$attempt" >> "$GITHUB_OUTPUT"
+          echo "artifact-id=$(jq -r '.[0].id' "$RUNNER_TEMP/unsigned-artifacts.json")" >> "$GITHUB_OUTPUT"
+          echo "artifact-name=$(jq -r '.[0].name' "$RUNNER_TEMP/unsigned-artifacts.json")" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      # The product version is authoritative at the packaged commit, never the
+      # file name of the artifact or the branch head of the publish run.
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ steps.run.outputs.commit }}
+          persist-credentials: false
+          sparse-checkout: |
+            package.json
+            apps/desktop/package.json
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+
+      - name: Derive product version, build version and fixed release tag
+        id: version
+        env:
+          PACKAGE_BUILD_VERSION: ${{ inputs.build_version }}
+          REUSED_RUN_ID: ${{ inputs.package_run_id }}
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require('node:fs')
+          const version = (path) => JSON.parse(fs.readFileSync(path, 'utf8')).version
+          const desktop = version('apps/desktop/package.json')
+          const root = version('package.json')
+          if (desktop !== root) {
+            throw new Error(`root and desktop versions differ: ${root} vs ${desktop}`)
+          }
+          if (!/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(desktop)) {
+            throw new Error(`unsupported product version: ${desktop}`)
+          }
+          let buildVersion = ''
+          if (!(process.env.REUSED_RUN_ID || '').trim()) {
+            const requested = (process.env.PACKAGE_BUILD_VERSION || '').trim()
+            buildVersion = requested || desktop
+            if (!/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(buildVersion) ||
+                (buildVersion !== desktop && !buildVersion.startsWith(desktop + '.'))) {
+              throw new Error(`build version ${buildVersion} must equal or extend product version ${desktop}`)
+            }
+          }
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `product-version=${desktop}\nbuild-version=${buildVersion}\ntag=macos-unsigned-v${desktop}\n`,
+          )
+          NODE
+
   package:
+    needs: resolve
+    if: inputs.package_run_id == ''
     runs-on: macos-15-intel
     timeout-minutes: 240
     permissions:
       contents: read
-    outputs:
-      product-version: ${{ steps.version.outputs.product-version }}
-      build-version: ${{ steps.version.outputs.build-version }}
-      tag: ${{ steps.version.outputs.tag }}
-      commit: ${{ steps.version.outputs.commit }}
     env:
       DSH_TELEMETRY_DISABLED: '1'
-      PACKAGE_BUILD_VERSION: ${{ inputs.build_version }}
     steps:
-      # A Release built from a branch is not attributable to a versioned
-      # source; require master, exactly like the other publication workflows.
       - name: Require master dispatch
         run: |
           set -euo pipefail
@@ -90,46 +251,17 @@ jobs:
         with:
           node-version: '^24.22.3'
 
-      - name: Derive product version, build version and fixed release tag
-        id: version
-        run: |
-          set -euo pipefail
-          node - <<'NODE'
-          const fs = require('node:fs')
-          const cp = require('node:child_process')
-          const version = (path) => JSON.parse(fs.readFileSync(path, 'utf8')).version
-          const desktop = version('apps/desktop/package.json')
-          const root = version('package.json')
-          if (desktop !== root) {
-            throw new Error(`root and desktop versions differ: ${root} vs ${desktop}`)
-          }
-          if (!/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(desktop)) {
-            throw new Error(`unsupported product version: ${desktop}`)
-          }
-          const requested = (process.env.PACKAGE_BUILD_VERSION || '').trim()
-          const buildVersion = requested || desktop
-          if (!/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(buildVersion) ||
-              (buildVersion !== desktop && !buildVersion.startsWith(desktop + '.'))) {
-            throw new Error(`build version ${buildVersion} must equal or extend product version ${desktop}`)
-          }
-          const commit = cp.execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-          fs.appendFileSync(
-            process.env.GITHUB_OUTPUT,
-            `product-version=${desktop}\nbuild-version=${buildVersion}\ntag=macos-unsigned-v${desktop}\ncommit=${commit}\n`,
-          )
-          NODE
-
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Check packaging configuration and toolchain
         env:
-          BUILD_VERSION: ${{ steps.version.outputs.build-version }}
+          BUILD_VERSION: ${{ needs.resolve.outputs.build-version }}
         run: pnpm run package:desktop:mac:x64:unsigned --check --build-version "$BUILD_VERSION"
 
       - name: Build unsigned macOS x64 Desktop disk image
         env:
-          BUILD_VERSION: ${{ steps.version.outputs.build-version }}
+          BUILD_VERSION: ${{ needs.resolve.outputs.build-version }}
         run: pnpm run package:desktop:mac:x64:unsigned --build-version "$BUILD_VERSION"
 
       - name: Verify unsigned DMG
@@ -174,7 +306,7 @@ jobs:
       - name: Upload disk image
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: macos-x64-unsigned-hosted-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.resolve.outputs.artifact-name }}
           path: |
             apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/*.dmg
             apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/*.dmg.blockmap
@@ -183,7 +315,8 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: package
+    needs: [resolve, package]
+    if: always() && needs.resolve.result == 'success' && (needs.package.result == 'success' || needs.package.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -191,21 +324,32 @@ jobs:
       actions: read
     env:
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ needs.package.outputs.tag }}
-      PRODUCT_VERSION: ${{ needs.package.outputs.product-version }}
-      BUILD_VERSION: ${{ needs.package.outputs.build-version }}
-      PACKAGE_COMMIT: ${{ needs.package.outputs.commit }}
-      PACKAGE_RUN_ID: ${{ github.run_id }}
-      PACKAGE_ATTEMPT: ${{ github.run_attempt }}
-      PACKAGE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+      PRODUCT_VERSION: ${{ needs.resolve.outputs.product-version }}
+      BUILD_VERSION: ${{ needs.resolve.outputs.build-version }}
+      PACKAGE_COMMIT: ${{ needs.resolve.outputs.commit }}
+      PACKAGE_RUN_ID: ${{ needs.resolve.outputs.package-run-id }}
+      PACKAGE_ATTEMPT: ${{ needs.resolve.outputs.attempt }}
+      PACKAGE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ needs.resolve.outputs.package-run-id }}/attempts/${{ needs.resolve.outputs.attempt }}
       REPLACE_ASSETS: ${{ inputs.replace_assets }}
       DRAFT: ${{ inputs.draft }}
       PRERELEASE: ${{ inputs.prerelease }}
       DRY_RUN: ${{ inputs.dry_run }}
     steps:
-      - uses: actions/download-artifact@v8.0.1
+      - name: Download freshly built disk image
+        if: inputs.package_run_id == ''
+        uses: actions/download-artifact@v8.0.1
         with:
           name: macos-x64-unsigned-hosted-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned-release
+
+      - name: Download reused disk image
+        if: inputs.package_run_id != ''
+        uses: actions/download-artifact@v8.0.1
+        with:
+          artifact-ids: ${{ needs.resolve.outputs.artifact-id }}
+          run-id: ${{ needs.resolve.outputs.package-run-id }}
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/unsigned-release
 
       - name: Verify disk image is an unsigned macOS x64 build
@@ -230,7 +374,7 @@ jobs:
             echo "::error::disk image version $buildVersion does not extend product version $PRODUCT_VERSION"
             exit 1
           fi
-          if [[ "$buildVersion" != "$BUILD_VERSION" ]]; then
+          if [ -n "$BUILD_VERSION" ] && [ "$buildVersion" != "$BUILD_VERSION" ]; then
             echo "::error::disk image version $buildVersion does not match requested build version $BUILD_VERSION"
             exit 1
           fi
