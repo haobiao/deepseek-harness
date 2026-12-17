@@ -327,6 +327,9 @@ jobs:
     permissions:
       contents: write
       actions: read
+      # Creating the release tag on a commit that touched .github/workflows
+      # requires the workflows permission, otherwise GitHub answers 403.
+      workflows: write
     env:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.resolve.outputs.tag }}
