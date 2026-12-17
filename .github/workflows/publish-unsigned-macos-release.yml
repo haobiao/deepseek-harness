@@ -190,6 +190,7 @@ jobs:
       contents: write
       actions: read
     env:
+      GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.package.outputs.tag }}
       PRODUCT_VERSION: ${{ needs.package.outputs.product-version }}
       BUILD_VERSION: ${{ needs.package.outputs.build-version }}
