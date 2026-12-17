@@ -13,13 +13,13 @@ jobs:
       actions: read
     timeout-minutes: 5
     steps:
-      - name: Probe release API permissions
+      - name: Probe gh release create
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set +e
-          echo '--- invalid POST /releases ---'
-          gh api -i -X POST "repos/$GITHUB_REPOSITORY/releases" -f name=debug 2>&1 | head -40
-          echo '--- GET repo ---'
-          gh api "repos/$GITHUB_REPOSITORY" --jq '{id,full_name,default_branch,fork,permissions}' 2>&1 | head -20
+          echo test > /tmp/notes.md
+          echo test > /tmp/SHA256SUMS
+          gh release create tmp-debug-v0 --target 5078ac9efc14e13893e27973e6ac824cf8fcbc34 --title 'tmp debug' --notes-file /tmp/notes.md --prerelease /tmp/SHA256SUMS 2>&1
+          echo "exit=$?"
