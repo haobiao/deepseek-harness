@@ -1,0 +1,25 @@
+name: tmp debug token
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: read
+env:
+  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    timeout-minutes: 5
+    steps:
+      - name: Probe release API permissions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set +e
+          echo '--- invalid POST /releases ---'
+          gh api -i -X POST "repos/$GITHUB_REPOSITORY/releases" -f name=debug 2>&1 | head -40
+          echo '--- GET repo ---'
+          gh api "repos/$GITHUB_REPOSITORY" --jq '{id,full_name,default_branch,fork,permissions}' 2>&1 | head -20
