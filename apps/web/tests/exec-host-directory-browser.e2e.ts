@@ -529,7 +529,8 @@ describe.skipIf(process.platform === 'win32')('web e2e: a folder on the only exe
     await writeFile(overlay, stringifyEntryYaml([{
       insert: [
         { id: 'exec-host', name: '@deepseek-ai/dsh-exec-host' },
-        { id: 'exec-host-ssh', name: '@deepseek-ai/dsh-exec-host-ssh', config: { ...await sshDestination(root), displayName: SSH_EXEC_HOST, node } },
+        // No network ripgrep download: the connection must finish quickly on a hosted runner.
+        { id: 'exec-host-ssh', name: '@deepseek-ai/dsh-exec-host-ssh', config: { ...await sshDestination(root), displayName: SSH_EXEC_HOST, node, bootstrap: { ripgrep: { sources: ['http://127.0.0.1:9'] } } } },
         { id: 'exec-host-policy', name: '@deepseek-ai/dsh-exec-host-policy' },
         { id: 'client-ui-exec-host', name: '@deepseek-ai/dsh-client-ui-exec-host', config: { workspaces: join(root, 'workspaces') } },
       ],
