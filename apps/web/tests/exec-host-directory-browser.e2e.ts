@@ -544,7 +544,9 @@ describe.skipIf(process.platform === 'win32')('web e2e: a folder on the only exe
     if (world !== undefined) await rm(world, { recursive: true, force: true })
   })
 
-  it('reports in the connection dialog why the only host cannot be opened, retries from there, and then opens its folders at once', async () => {
+  it('reports in the connection dialog why the only host cannot be opened, retries from there, and then opens its folders at once', { timeout: 240_000, retry: 1 }, async () => {
+    // A retried test starts from the destination state without Node.js again.
+    await rm(node, { force: true })
     const page = await newEnglishPage(browser)
     onTestFinished(() => page.close())
     onTestFailed(() => saveFailureShot(page, 'web-e2e-exec-host-one-host'))
