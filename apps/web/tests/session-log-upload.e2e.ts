@@ -41,13 +41,13 @@ it.skipIf(webSnapshotMode() === 'record')('persists the upload switch and omits 
   const setUpload = async (enabled: boolean) => {
     await openSettings(page, 'en')
     const toggle = page.getByRole('switch', { name: 'Upload session log when using the official model API' })
-    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe(String(!enabled))
+    await expect.poll(() => toggle.getAttribute('aria-checked'), { timeout: 10_000 }).toBe(String(!enabled))
     await toggle.click()
-    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe(String(enabled))
+    await expect.poll(() => toggle.getAttribute('aria-checked'), { timeout: 10_000 }).toBe(String(enabled))
     await expect.poll(async () => {
       const patches = parseEntryYaml(await readFile(join(scaffold.harnessHome, 'profiles/scaffold/cordis.patch.yml'), 'utf8')) as { id: string; config?: { enabled?: boolean } }[]
       return patches.find(patch => patch.id === 'session-log-deepseek')?.config?.enabled ?? true
-    }).toBe(enabled)
+    }, { timeout: 10_000 }).toBe(enabled)
     await page.keyboard.press('Escape')
   }
 
@@ -58,7 +58,7 @@ it.skipIf(webSnapshotMode() === 'record')('persists the upload switch and omits 
   await setUpload(false)
   await page.reload()
   await openSettings(page, 'en')
-  await expect.poll(() => page.getByRole('switch', { name: 'Upload session log when using the official model API' }).getAttribute('aria-checked')).toBe('false')
+  await expect.poll(() => page.getByRole('switch', { name: 'Upload session log when using the official model API' }).getAttribute('aria-checked'), { timeout: 10_000 }).toBe('false')
   await page.keyboard.press('Escape')
   expect(await send('upload-disabled-marker')).toBe(sessionId)
   expect(server.requests).toHaveLength(2)

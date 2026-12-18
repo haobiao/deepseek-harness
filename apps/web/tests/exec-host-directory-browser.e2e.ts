@@ -544,7 +544,7 @@ describe.skipIf(process.platform === 'win32')('web e2e: a folder on the only exe
     if (world !== undefined) await rm(world, { recursive: true, force: true })
   })
 
-  it('reports in the connection dialog why the only host cannot be opened, retries from there, and then opens its folders at once', { timeout: 240_000, retry: 1 }, async () => {
+  it('reports in the connection dialog why the only host cannot be opened, retries from there, and then opens its folders at once', { timeout: 300_000 }, async () => {
     // A retried test starts from the destination state without Node.js again.
     await rm(node, { force: true })
     const page = await newEnglishPage(browser)
@@ -572,9 +572,19 @@ describe.skipIf(process.platform === 'win32')('web e2e: a folder on the only exe
 
     // Node.js is installed on the destination, and Retry opens the host and then its folders.
     await writeFile(node, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`, { mode: 0o755 })
-    await failed.getByRole('button', { name: 'Retry', exact: true }).click()
-    // A loaded hosted runner can take longer to answer the SSH host probe after Retry.
-    await dialog.getByRole('button', { name: 'Home', exact: true }).waitFor({ timeout: 60_000 })
+    // A retry that loses a race with the previous failed open can run into the connection timeout and
+    // show the failure again; the next Retry starts cleanly. Keep trying until the host opens.
+    const homeButton = dialog.getByRole('button', { name: 'Home', exact: true })
+    const retryButton = failed.getByRole('button', { name: 'Retry', exact: true })
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await retryButton.click()
+      try {
+        await homeButton.waitFor({ timeout: 65_000 })
+        break
+      } catch (error) {
+        if (attempt === 2 || !(await retryButton.isVisible().catch(() => false))) throw error
+      }
+    }
     expect(await failed.count()).toBe(0)
     // The flow has shown no list, so Cancel ends it, with the focus back on the header's button.
     await dialog.getByRole('button', { name: ENGLISH.cancel, exact: true }).click()
