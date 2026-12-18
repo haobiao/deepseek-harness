@@ -7,7 +7,9 @@ import { launchWebScaffold, seedSession, watchConsole, webSnapshotMode } from '.
 import { newEnglishPage } from '../../apps/web/tests/support.ts'
 import { HISTORY_TURNS, SESSION_ID, syntheticHistory } from './synthetic-history.ts'
 
-const SAMPLES = 2
+// The median of three samples ignores a single one-off restyle spike (for example a late
+// font/style flush) that a loaded hosted runner can incur on the first drag.
+const SAMPLES = 3
 /** Below the content width's 680px floor at this width, so the drag changes the column but not the resolved content width. */
 const VIEWPORT = { width: 1680, height: 1000 }
 const CONTENT_WIDTH_FLOOR_PX = 680
@@ -137,6 +139,12 @@ async function openLoadedSidebar(page: Page, url: string): Promise<number> {
   await page.locator('[data-side="rightbar"]').waitFor()
   // The Sidebar opens with a track transition; the drag starts from its settled width.
   await page.waitForFunction(() => document.querySelector('[data-rightbar-collapsed], [data-animating]') === null)
+  // A font swap can restyle the whole transcript; finish pending font loads and frames before
+  // tracing so the drag measures resize work rather than startup layout.
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() })))
+  })
   return page.evaluate(() => document.querySelectorAll('*').length)
 }
 
