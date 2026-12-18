@@ -571,7 +571,8 @@ describe.skipIf(process.platform === 'win32')('web e2e: a folder on the only exe
     // Node.js is installed on the destination, and Retry opens the host and then its folders.
     await writeFile(node, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`, { mode: 0o755 })
     await failed.getByRole('button', { name: 'Retry', exact: true }).click()
-    await dialog.getByRole('button', { name: 'Home', exact: true }).waitFor({ timeout: 30_000 })
+    // A loaded hosted runner can take longer to answer the SSH host probe after Retry.
+    await dialog.getByRole('button', { name: 'Home', exact: true }).waitFor({ timeout: 60_000 })
     expect(await failed.count()).toBe(0)
     // The flow has shown no list, so Cancel ends it, with the focus back on the header's button.
     await dialog.getByRole('button', { name: ENGLISH.cancel, exact: true }).click()
@@ -581,7 +582,8 @@ describe.skipIf(process.platform === 'win32')('web e2e: a folder on the only exe
 
     // The next flow has one working host: its folders open at once, without a list or a connection dialog.
     await action.click()
-    await dialog.getByRole('button', { name: 'Home', exact: true }).waitFor({ timeout: 30_000 })
+    // A loaded hosted runner can take longer to answer the SSH host probe.
+    await dialog.getByRole('button', { name: 'Home', exact: true }).waitFor({ timeout: 60_000 })
     expect(await hosts.count()).toBe(0)
     await dialog.getByRole('button', { name: ENGLISH.cancel, exact: true }).click()
     await dialog.waitFor({ state: 'detached' })

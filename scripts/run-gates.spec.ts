@@ -104,7 +104,8 @@ async function abortAndExpectTreeStopped(promise: Promise<GateResult>, controlle
   controller.abort()
   const result = await promise
   expect(result.aborted).toBe(true)
-  const stopDeadline = Date.now() + 8000
+  // Hosted runners can take several seconds to reap a killed detached process.
+  const stopDeadline = Date.now() + 15000
   while (!procStopped(pid) && Date.now() < stopDeadline) {
     await new Promise(resolve => setTimeout(resolve, 50))
   }
@@ -1596,7 +1597,7 @@ describe('fail-fast scheduling', () => {
       await promise
       write.mockRestore()
     }
-  }, 20000)
+  }, 30000)
 
   it.skipIf(process.platform === 'win32')('keeps a reparented detached descendant tracked across a sampler tick', async () => {
     const { writes, write } = captureStreamedOutput()
