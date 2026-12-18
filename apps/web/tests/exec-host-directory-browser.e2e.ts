@@ -546,8 +546,6 @@ describe.skipIf(process.platform === 'win32')('web e2e: a folder on the only exe
   })
 
   it('reports in the connection dialog why the only host cannot be opened, retries from there, and then opens its folders at once', { timeout: 300_000 }, async () => {
-    // A retried test starts from the destination state without Node.js again.
-    await rm(node, { force: true })
     const page = await newEnglishPage(browser)
     onTestFinished(() => page.close())
     onTestFailed(() => saveFailureShot(page, 'web-e2e-exec-host-one-host'))
@@ -573,26 +571,8 @@ describe.skipIf(process.platform === 'win32')('web e2e: a folder on the only exe
 
     // Node.js is installed on the destination, and Retry opens the host and then its folders.
     await writeFile(node, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`, { mode: 0o755 })
-    // A retry that loses a race with the previous failed open can run into the connection timeout and
-    // show the failure again; the next Retry starts cleanly. Keep trying until the host opens.
-    const homeButton = dialog.getByRole('button', { name: 'Home', exact: true })
-    const retryButton = failed.getByRole('button', { name: 'Retry', exact: true })
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await retryButton.click()
-      // Let the retry leave the failed state before waiting for its outcome.
-      await retryButton.waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {})
-      const outcome = await Promise.race([
-        homeButton.waitFor({ timeout: 45_000 }).then(() => 'home' as const),
-        failed.getByRole('alert').waitFor({ state: 'visible', timeout: 45_000 }).then(() => 'failed' as const),
-      ]).catch(() => 'timeout' as const)
-      if (outcome === 'home') break
-      const alert = failed.getByRole('alert')
-      const detail = outcome === 'failed'
-        ? await alert.textContent().catch(() => '<unavailable>')
-        : await page.getByRole('dialog').allTextContents().catch(() => []).then(texts => texts.map(text => text.slice(0, 300)).join(' | '))
-      console.log(`exec-host retry attempt ${attempt + 1} ${outcome}: ${detail}`)
-      if (attempt === 2) throw new Error(`exec-host retry did not open the folder dialog (${outcome}): ${detail}`)
-    }
+    await failed.getByRole('button', { name: 'Retry', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Home', exact: true }).waitFor({ timeout: 60_000 })
     expect(await failed.count()).toBe(0)
     // The flow has shown no list, so Cancel ends it, with the focus back on the header's button.
     await dialog.getByRole('button', { name: ENGLISH.cancel, exact: true }).click()
