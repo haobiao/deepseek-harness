@@ -579,12 +579,19 @@ describe.skipIf(process.platform === 'win32')('web e2e: a folder on the only exe
     const retryButton = failed.getByRole('button', { name: 'Retry', exact: true })
     for (let attempt = 0; attempt < 3; attempt++) {
       await retryButton.click()
-      try {
-        await homeButton.waitFor({ timeout: 65_000 })
-        break
-      } catch (error) {
-        if (attempt === 2 || !(await retryButton.isVisible().catch(() => false))) throw error
-      }
+      // Let the retry leave the failed state before waiting for its outcome.
+      await retryButton.waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {})
+      const outcome = await Promise.race([
+        homeButton.waitFor({ timeout: 45_000 }).then(() => 'home' as const),
+        failed.getByRole('alert').waitFor({ state: 'visible', timeout: 45_000 }).then(() => 'failed' as const),
+      ]).catch(() => 'timeout' as const)
+      if (outcome === 'home') break
+      const alert = failed.getByRole('alert')
+      const detail = outcome === 'failed'
+        ? await alert.textContent().catch(() => '<unavailable>')
+        : await page.getByRole('dialog').allTextContents().catch(() => []).then(texts => texts.map(text => text.slice(0, 300)).join(' | '))
+      console.log(`exec-host retry attempt ${attempt + 1} ${outcome}: ${detail}`)
+      if (attempt === 2) throw new Error(`exec-host retry did not open the folder dialog (${outcome}): ${detail}`)
     }
     expect(await failed.count()).toBe(0)
     // The flow has shown no list, so Cancel ends it, with the focus back on the header's button.
