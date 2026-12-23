@@ -106,7 +106,7 @@ describe('snapshots and diffs', () => {
     for (const file of ['a', 'b']) {
       const blob = await treeBlob(command, workspace, second, file, signal)
       assert.isNotNull(blob)
-      expect(await blobText(command, workspace, blob.oid, 64, signal)).toBe('text  \n')
+      expect(await blobBytes(command, workspace, blob.oid, 64, signal)).toEqual(Buffer.from('text  \n'))
     }
     expect(git(cwd, 'config', 'filter.Text.Trim.clean').trim()).toBe('git stripspace')
   })
@@ -347,6 +347,7 @@ describe('treeBlob and blobBytes', () => {
     const workspace = await locateGitWorkspace(runnerGit, cwd, objectsIn(await scratchDir('dsh-git-store-', cleanups)), signal)
     if (workspace === null) throw new Error('repository not located')
     const tree = await snapshotTree(runnerGit, workspace, signal)
+    assert.isNotNull(tree)
     const blob = await treeBlob(runnerGit, workspace, tree, 'gbk.txt', signal)
     expect(await blobBytes(runnerGit, workspace, blob!.oid, 64, signal)).toEqual(stored)
     await expect(blobBytes(runnerGit, workspace, blob!.oid, 4, signal)).rejects.toThrow('exceeds 4 bytes')
