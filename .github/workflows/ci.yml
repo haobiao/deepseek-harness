@@ -34,8 +34,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [linux, macos]
+    # Fork: set DSH_CI_HOSTED_FALLBACK_MACOS to retarget this smoke lane when GitHub's macOS pool is unavailable.
     runs-on: >-
-      ${{ matrix.os == 'macos' && 'macos-15-intel'
+      ${{ matrix.os == 'macos' && (vars.DSH_CI_HOSTED_FALLBACK_MACOS || 'macos-15-intel')
           || vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404'
           || vars.DSH_CI_FAILOVER_LINUX == 'selfhosted'
           && github.event.pull_request.user.login != 'dependabot[bot]'
