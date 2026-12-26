@@ -61,9 +61,9 @@ const EXPECTED_CI_MS = {
   listBoot: 2_400,
   listFirst: 3_300,
   listRepeat: 2_700,
-  searchFirst: 600,
-  // Fork hosted runner measured 431.9 ms and 86 624.7 ms during the v0.4.0-alpha.2 sync.
-  searchComplete: 100_000,
+  searchFirst: 1_500,
+  // Fork hosted runners measured up to 995.6 ms and 99 326 ms across v0.4.0-alpha.2 CI runs.
+  searchComplete: 150_000,
   searchRepeat: 60,
   forkStratumMedian: 100,
   forkP99: 1_100,
