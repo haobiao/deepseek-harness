@@ -36,6 +36,9 @@ export default defineConfig({
     // dynamic Cordis lifecycle coverage before parallelizing the remaining files.
     testTimeout: 180_000,
     hookTimeout: 120_000,
+    // Fork hosted runners are slower under 4-vCPU contention; the 1s poll default
+    // can expire before a Host round-trip settles (for example a busy toggle).
+    expect: { poll: { timeout: 10_000 } },
     fileParallelism: false,
     // `--shard` splits CI's two web snapshot machines by file weight, not file count.
     sequence: { sequencer: WebSnapshotSequencer },
