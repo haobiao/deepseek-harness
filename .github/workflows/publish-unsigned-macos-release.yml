@@ -228,7 +228,8 @@ jobs:
   package:
     needs: resolve
     if: inputs.package_run_id == ''
-    runs-on: macos-15-intel
+    # Fork: the hosted Intel pool has been unavailable; the repository variable can retarget the runner.
+    runs-on: ${{ vars.DSH_MACOS_PACKAGE_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 240
     permissions:
       contents: read
