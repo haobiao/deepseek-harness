@@ -3,10 +3,11 @@ name: Publish unsigned macOS x64 release
 # Publishes an unsigned macOS x64 Desktop disk image (.dmg) built on a hosted
 # Intel runner to GitHub Releases.
 #
-# One product version owns exactly one Release in this family: the tag is fixed
-# to `macos-unsigned-v<productVersion>`, so GitHub itself rejects a second
-# Release for the same version. Later builds of the same version replace the
-# assets in place, which keeps the Release URL stable.
+# One product version owns exactly one Release shared with the Windows unsigned
+# workflow: the tag is fixed to `unsigned-v<productVersion>`, so GitHub itself
+# rejects a second Release for the same version. Later builds of the same
+# version replace the assets for their platform in place, which keeps the
+# Release URL stable.
 #
 # A manual dispatch without `package_run_id` always compiles a fresh disk image
 # on master first: it never reuses an older artifact implicitly. Supplying
@@ -221,7 +222,7 @@ jobs:
           }
           fs.appendFileSync(
             process.env.GITHUB_OUTPUT,
-            `product-version=${desktop}\nbuild-version=${buildVersion}\ntag=macos-unsigned-v${desktop}\n`,
+            `product-version=${desktop}\nbuild-version=${buildVersion}\ntag=unsigned-v${desktop}\n`,
           )
           NODE
 
@@ -323,6 +324,11 @@ jobs:
   publish:
     needs: [resolve, package]
     if: always() && needs.resolve.result == 'success' && (needs.package.result == 'success' || needs.package.result == 'skipped')
+    # Windows and macOS publish jobs update one shared Release and its combined
+    # SHA256SUMS; serialize their release writes without delaying packaging.
+    concurrency:
+      group: publish-unsigned-write-${{ needs.resolve.outputs.tag }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -418,18 +424,20 @@ jobs:
             "repos/$GITHUB_REPOSITORY/releases?per_page=100")
           own=$(jq -r --arg tag "$TAG" \
             '[.[][] | select(.tag_name == $tag)] | .[0].html_url // empty' <<<"$releases")
-          # A release outside the unsigned families (for example a signed dsh-v*
-          # or v* release) still owns the version: replacing its assets would
-          # delete the installer it published, so refuse instead. The Windows
-          # unsigned family is a deliberate sibling release, not a conflict.
+          # A release outside this shared unsigned family (for example a signed
+          # dsh-v* or v* release, or a legacy per-platform unsigned tag) still
+          # owns the version: replacing its assets would delete installers, so
+          # refuse instead.
           conflict=$(jq -r --arg version "$PRODUCT_VERSION" --arg tag "$TAG" \
             '[.[][] | select(.tag_name != $tag)
-               | select((.tag_name | startswith("win-unsigned-")) | not)
-               | select((.tag_name | sub("^macos-unsigned-"; "") | sub("^dsh-v"; "") | sub("^v"; "")) == $version)]
+               | select((.tag_name
+                   | sub("^(win-unsigned-|macos-unsigned-|unsigned-)"; "")
+                   | sub("^dsh-v"; "")
+                   | sub("^v"; "")) == $version)]
              | .[0].tag_name // empty' <<<"$releases")
 
           if [ -n "$conflict" ]; then
-            echo "::error::release $conflict already owns version $PRODUCT_VERSION outside the unsigned families; bump the product version"
+            echo "::error::release $conflict already owns version $PRODUCT_VERSION outside the shared unsigned family; bump the product version"
             exit 1
           fi
           if [ -n "$own" ]; then
@@ -449,18 +457,20 @@ jobs:
           set -euo pipefail
           notes="$RUNNER_TEMP/release-notes.md"
           cat > "$notes" <<EOF
-          macOS x64 未签名桌面安装包（内部测试）。
+          DeepSeek Harness 未签名桌面安装包（内部测试）。
 
           - 产品版本：$PRODUCT_VERSION
-          - 构建版本：${{ steps.verify.outputs.build-version }}
-          - 打包运行：[$PACKAGE_RUN_ID attempt $PACKAGE_ATTEMPT]($PACKAGE_RUN_URL)
-          - 源码提交：$PACKAGE_COMMIT
-          - SHA256：${{ steps.verify.outputs.sha256 }}
-          - 签名状态：未签名（仅 ad-hoc 签名，未公证，不参与自动更新）
 
-          未签名包下载后会触发 macOS Gatekeeper 拦截，请右键“打开”或在“系统设置 → 隐私与安全性”中允许；
-          也可执行 \`xattr -dr com.apple.quarantine "/Applications/DeepSeek Harness.app"\` 后启动。
-          同一产品版本固定一个 Release，后续构建会替换这里的安装包。
+          平台资产：
+          - Windows x64：deepseek-harness-*-win-x64-unsigned.exe（含 .blockmap）
+          - macOS x64：deepseek-harness-*-mac-x64-unsigned.dmg
+
+          未签名包说明：
+          - Windows 会触发 SmartScreen 警告，也不参与自动更新，请从本 Release 手动下载安装。
+          - macOS 仅 ad-hoc 签名、未公证，不参与自动更新；首次打开请右键“打开”或在“系统设置 → 隐私与安全性”中允许，也可执行 xattr -dr com.apple.quarantine "/Applications/DeepSeek Harness.app" 后启动。
+
+          SHA256SUMS 包含当前 Release 全部平台安装包的 SHA256。
+          同一产品版本固定一个 Release，Windows 与 macOS 安装包共用此页面，各平台构建会原位替换对应平台资产。
           EOF
           echo "notes=$notes" >> "$GITHUB_OUTPUT"
 
@@ -479,7 +489,7 @@ jobs:
           NOTES_PATH: ${{ steps.notes.outputs.notes }}
         run: |
           set -euo pipefail
-          title="macOS x64 未签名 v$PRODUCT_VERSION"
+          title="未签名 v$PRODUCT_VERSION"
 
           if [ "$DRY_RUN" = "true" ]; then
             echo "dry run: verified $DMG_NAME; would publish as $TAG"
@@ -497,6 +507,19 @@ jobs:
               echo "::error::release $TAG already exists; enable replace_assets to update it in place"
               exit 1
             fi
+            existing_dir="$RUNNER_TEMP/existing-checksums"
+            rm -rf "$existing_dir"
+            mkdir -p "$existing_dir"
+            current_line=$(head -n 1 "$CHECKSUMS_PATH")
+            if gh release download "$TAG" --pattern SHA256SUMS --dir "$existing_dir" --clobber >/dev/null 2>&1; then
+              grep -vE '  deepseek-harness-.*-mac-x64-unsigned\.dmg$' "$existing_dir/SHA256SUMS" | grep -E '[^[:space:]]' > "$existing_dir/kept" || true
+            else
+              : > "$existing_dir/kept"
+            fi
+            {
+              cat "$existing_dir/kept"
+              printf '%s\n' "$current_line"
+            } | sort -k2 > "$CHECKSUMS_PATH"
             # Upload first, delete stale assets afterwards: the release never
             # points at zero installers while being refreshed.
             gh release upload "$TAG" "${assets[@]}" --clobber
@@ -529,7 +552,7 @@ jobs:
       - name: Summarize publication
         run: |
           {
-            echo "### 未签名 macOS x64 Desktop Release"
+            echo "### 未签名 Desktop Release"
             echo ""
             echo "- 版本：$PRODUCT_VERSION"
             echo "- tag：\`$TAG\`"

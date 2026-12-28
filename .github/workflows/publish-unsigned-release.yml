@@ -4,9 +4,10 @@ name: Publish unsigned Windows release
 # GitHub Releases.
 #
 # One product version owns exactly one Release: the tag is fixed to
-# `win-unsigned-v<productVersion>`, so GitHub itself rejects a second Release
-# for the same version. Later builds of the same version replace the assets in
-# place, which keeps the Release URL stable.
+# `unsigned-v<productVersion>`, shared with the macOS x64 unsigned workflow,
+# so GitHub itself rejects a second Release for the same version. Later builds
+# of the same version replace the assets for their platform in place, which
+# keeps the Release URL stable.
 #
 # Triggered manually, or reused by nightly-upstream-sync.yml via workflow_call
 # right after a successful packaging run.
@@ -277,7 +278,7 @@ jobs:
           }
           fs.appendFileSync(
             process.env.GITHUB_OUTPUT,
-            `product-version=${desktop}\ntag=win-unsigned-v${desktop}\n`,
+            `product-version=${desktop}\ntag=unsigned-v${desktop}\n`,
           )
           NODE
 
@@ -294,16 +295,20 @@ jobs:
             "repos/$GITHUB_REPOSITORY/releases?per_page=100")
           own=$(jq -r --arg tag "$TAG" \
             '[.[][] | select(.tag_name == $tag)] | .[0].html_url // empty' <<<"$releases")
-          # A release outside this family (for example a signed dsh-v* or v*
-          # release) still owns the version: replacing its assets would delete
-          # the installer it published, so refuse instead.
+          # A release outside this shared unsigned family (for example a signed
+          # dsh-v* or v* release, or a legacy per-platform unsigned tag) still
+          # owns the version: replacing its assets would delete installers, so
+          # refuse instead.
           conflict=$(jq -r --arg version "$PRODUCT_VERSION" --arg tag "$TAG" \
             '[.[][] | select(.tag_name != $tag)
-               | select((.tag_name | sub("^win-unsigned-"; "") | sub("^v"; "")) == $version)]
+               | select((.tag_name
+                   | sub("^(win-unsigned-|macos-unsigned-|unsigned-)"; "")
+                   | sub("^dsh-v"; "")
+                   | sub("^v"; "")) == $version)]
              | .[0].tag_name // empty' <<<"$releases")
 
           if [ -n "$conflict" ]; then
-            echo "::error::release $conflict already owns version $PRODUCT_VERSION outside the win-unsigned family; bump the product version"
+            echo "::error::release $conflict already owns version $PRODUCT_VERSION outside the shared unsigned family; bump the product version"
             exit 1
           fi
           if [ -n "$own" ]; then
@@ -329,6 +334,11 @@ jobs:
 
   publish:
     needs: resolve
+    # Windows and macOS publish jobs update one shared Release and its combined
+    # SHA256SUMS; serialize their release writes without delaying packaging.
+    concurrency:
+      group: publish-unsigned-write-${{ needs.resolve.outputs.tag }}
+      cancel-in-progress: false
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -402,17 +412,20 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          Windows 未签名安装包（内部测试）。
+          DeepSeek Harness 未签名桌面安装包（内部测试）。
 
           - 产品版本：$($env:PRODUCT_VERSION)
-          - 构建版本：${{ steps.verify.outputs.build-version }}
-          - 打包运行：[$($env:PACKAGE_RUN_ID) attempt $($env:PACKAGE_ATTEMPT)]($($env:PACKAGE_RUN_URL))
-          - 源码提交：$($env:PACKAGE_COMMIT)
-          - SHA256：${{ steps.verify.outputs.sha256 }}
-          - 签名状态：未签名（Authenticode NotSigned）
 
-          未签名包会触发 Windows SmartScreen 警告，也不参与自动更新，请从本 Release 手动下载安装。
-          同一产品版本固定一个 Release，后续构建会替换这里的主安装包。
+          平台资产：
+          - Windows x64：deepseek-harness-*-win-x64-unsigned.exe（含 .blockmap）
+          - macOS x64：deepseek-harness-*-mac-x64-unsigned.dmg
+
+          未签名包说明：
+          - Windows 会触发 SmartScreen 警告，也不参与自动更新，请从本 Release 手动下载安装。
+          - macOS 仅 ad-hoc 签名、未公证，不参与自动更新；首次打开请右键“打开”或在“系统设置 → 隐私与安全性”中允许，也可执行 xattr -dr com.apple.quarantine "/Applications/DeepSeek Harness.app" 后启动。
+
+          SHA256SUMS 包含当前 Release 全部平台安装包的 SHA256。
+          同一产品版本固定一个 Release，Windows 与 macOS 安装包共用此页面，各平台构建会原位替换对应平台资产。
           "@ | Set-Content -LiteralPath $notes -Encoding utf8
           "notes=$notes" >> $env:GITHUB_OUTPUT
 
@@ -429,7 +442,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $title = "Windows 未签名 v$($env:PRODUCT_VERSION)"
+          $title = "未签名 v$($env:PRODUCT_VERSION)"
 
           if ($env:DRY_RUN -eq 'true') {
             Write-Output "dry run: verified $($env:EXE_NAME); would publish as $($env:TAG)"
@@ -445,6 +458,20 @@ jobs:
             if ($env:REPLACE_ASSETS -ne 'true') {
               throw "Release $($env:TAG) already exists; enable replace_assets to update it in place"
             }
+            $existingChecksumDir = Join-Path $env:RUNNER_TEMP 'existing-checksums'
+            Remove-Item -LiteralPath $existingChecksumDir -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Path $existingChecksumDir -Force | Out-Null
+            gh release download $env:TAG --repo $env:GH_REPO --pattern SHA256SUMS --dir $existingChecksumDir --clobber 2>$null
+            $currentChecksum = (Get-Content -LiteralPath $env:CHECKSUMS_PATH | Where-Object { $_ -match '\S' } | Select-Object -First 1)
+            $mergedChecksums = @()
+            $existingChecksum = Join-Path $existingChecksumDir 'SHA256SUMS'
+            if (Test-Path -LiteralPath $existingChecksum) {
+              $mergedChecksums += @(Get-Content -LiteralPath $existingChecksum |
+                Where-Object { $_ -match '\S' -and $_ -notmatch '  deepseek-harness-.*-win-x64-unsigned\.exe$' })
+            }
+            $mergedChecksums += $currentChecksum
+            $mergedChecksums = @($mergedChecksums | Sort-Object { ($_ -split '  ', 2)[1] })
+            Set-Content -LiteralPath $env:CHECKSUMS_PATH -Value $mergedChecksums -Encoding ascii
             # Upload first, delete stale assets afterwards: the release never
             # points at zero installers while being refreshed.
             gh release upload $env:TAG $env:EXE_PATH $env:BLOCKMAP_PATH $env:CHECKSUMS_PATH --clobber
@@ -481,7 +508,7 @@ jobs:
       - name: Summarize publication
         run: |
           @"
-          ### 未签名 Windows Release
+          ### 未签名 Release
 
           - 版本：$($env:PRODUCT_VERSION)
           - tag：$($env:TAG)

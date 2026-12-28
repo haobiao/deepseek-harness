@@ -92,7 +92,7 @@ describe('unsigned Windows release publication', () => {
     const version = step(job(publication, 'resolve'), 'Derive product version and fixed release tag')
     expect(version.run).toContain("version('apps/desktop/package.json')")
     expect(version.run).toContain("version('package.json')")
-    expect(version.run).toContain('win-unsigned-v${desktop}')
+    expect(version.run).toContain('unsigned-v${desktop}')
     const checkout = job(publication, 'resolve').steps?.find(candidate => candidate.uses?.startsWith('actions/checkout@'))
     expect(checkout?.with?.ref).toBe('${{ steps.run.outputs.commit }}')
   })
@@ -108,7 +108,7 @@ describe('unsigned Windows release publication', () => {
   it('refuses a second Release for a version that already exists', () => {
     const guard = step(job(publication, 'resolve'), 'Reject a conflicting release for the same version')
     expect(guard.run).toContain('releases?per_page=100')
-    expect(guard.run).toContain('sub("^win-unsigned-"; "")')
+    expect(guard.run).toContain('sub("^(win-unsigned-|macos-unsigned-|unsigned-)"; "")')
     expect(guard.run).toContain('sub("^v"; "")')
     expect(guard.run).toContain('git/ref/tags/$TAG')
     expect(guard.run).toContain('REPLACE_ASSETS')
