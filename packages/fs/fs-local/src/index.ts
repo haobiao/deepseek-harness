@@ -12,7 +12,7 @@ import { watch } from 'chokidar'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import z from '@deepseek-ai/schemastery'
-import { FileSystem, FsError, type FsVersion } from '@deepseek-ai/dsh-fs'
+import { FileSystem, FsError, isFsCreateMode, type FsCreateMode, type FsVersion } from '@deepseek-ai/dsh-fs'
 import type {
   FsDeleteOutcome,
   FsMoveOutcome,
@@ -22,8 +22,9 @@ import type {
   FsInfo,
   FsPathInfo,
   FsTarget,
-  FsWriteIntent,
+  FsWriteOptions,
   FsWriteBytesOutcome,
+  FsWriteIntent,
   FsWriteOutcome,
 } from '@deepseek-ai/dsh-fs'
 import { expandHomePrefix, localFileOperation, readByteWindow, streamWholeText } from './fsio.ts'
@@ -54,6 +55,28 @@ export interface Config {
   legacyEncodings?: boolean
   /** Bytes sampled to decide a file's encoding. Defaults to 256 KiB. */
   encodingSampleBytes?: number
+}
+
+
+function requireWriteOptions(display: string, options: unknown): { createMode: FsCreateMode; expected?: FsWriteIntent } {
+  const invalid = () => new FsError(
+    `cannot write "${display}": set createMode to an integer from 0o000 through 0o777 and put the write guard in options.expected`,
+    'FS_INVALID_ARGUMENT',
+  )
+  if (typeof options !== 'object' || options === null || !('createMode' in options)) throw invalid()
+  if (Object.keys(options).some(key => key !== 'createMode' && key !== 'expected')) throw invalid()
+  const { createMode } = options
+  if (!isFsCreateMode(createMode)) throw invalid()
+  const guard = 'expected' in options ? (options as { expected?: unknown }).expected : undefined
+  if (guard === undefined) return { createMode }
+  if (typeof guard !== 'object' || guard === null || !('kind' in guard)) throw invalid()
+  const kind = guard.kind
+  if (kind === 'createIfAbsent' && Object.keys(guard).length === 1) return { createMode, expected: { kind: 'createIfAbsent' } }
+  if (kind === 'replaceIfVersion' && 'version' in guard
+    && typeof guard.version === 'string' && Object.keys(guard).length === 2) {
+    return { createMode, expected: { kind: 'replaceIfVersion', version: guard.version as FsVersion } }
+  }
+  throw invalid()
 }
 
 type ResolvedConfig = Required<Config>
@@ -217,9 +240,10 @@ export class LocalFileSystem extends FileSystem {
     return this.files.listDir(target, signal)
   }
 
-  override writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal): Promise<FsWriteOutcome> {
+  override writeText(target: FsTarget, content: string, options: FsWriteOptions, signal?: AbortSignal): Promise<FsWriteOutcome> {
     return this.withLock(target.targetKey, async () => {
-      if (!this.config.legacyEncodings) return this.files.writeText(target, content, expected, signal)
+      const { createMode, expected } = requireWriteOptions(target.displayPath, options)
+      if (!this.config.legacyEncodings) return this.files.writeText(target, content, options, signal)
       const existing = await this.writeTarget(target, expected)
       // A replacement keeps the file's own encoding. Transcoding a GBK file to
       // UTF-8 on every overwrite would rewrite bytes the caller never touched,
@@ -232,7 +256,7 @@ export class LocalFileSystem extends FileSystem {
       const before = diffable
         ? await readTextForDiff(target.targetKey, this.config.diffBasisMaxBytes, signal, this.encodingOptions)
         : null
-      await writeFileAtomic(target.targetKey, content, existing?.mode, signal, this.internals, {
+      await writeFileAtomic(target.targetKey, content, existing?.mode ?? createMode, signal, this.internals, {
         displayPath: target.displayPath,
         createIfAbsent: expected?.kind === 'createIfAbsent',
         ...encoding === undefined ? {} : { encoding },
@@ -247,8 +271,8 @@ export class LocalFileSystem extends FileSystem {
     })
   }
 
-  override writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal): Promise<FsWriteBytesOutcome> {
-    return this.withLock(target.targetKey, () => this.files.writeBytes(target, data, expected, signal))
+  override writeBytes(target: FsTarget, data: Uint8Array, options: FsWriteOptions, signal?: AbortSignal): Promise<FsWriteBytesOutcome> {
+    return this.withLock(target.targetKey, () => this.files.writeBytes(target, data, options, signal))
   }
 
   override editText(

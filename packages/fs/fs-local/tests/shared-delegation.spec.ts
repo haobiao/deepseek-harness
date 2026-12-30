@@ -16,12 +16,12 @@ import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 let dir: string
 let ctx: Context
 let fs: LocalFileSystem
-let fiber: Awaited<ReturnType<Context['plugin']>>
+let fiber: Awaited<ReturnType<Context['use']>>
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'dsh-fs-shared-'))
   ctx = new Context()
-  fiber = await ctx.plugin(LocalFileSystem, { cwd: dir, legacyEncodings: false })
+  fiber = await ctx.use(LocalFileSystem, { cwd: dir, legacyEncodings: false })
   fs = ctx.fs as LocalFileSystem
 })
 afterEach(async () => {
@@ -38,7 +38,7 @@ async function readAll(chunks: AsyncIterable<string>): Promise<string> {
 describe('legacy encodings disabled', () => {
   it('delegates text reads and streams to the shared rules', async () => {
     const target = await fs.resolve(join(dir, 'read.txt'))
-    await fs.writeText(target, 'plain ascii')
+    await fs.writeText(target, 'plain ascii', { createMode: 0o644 })
     expect(await fs.readText(target)).toBe('plain ascii')
     expect(await readAll(await fs.streamText(target))).toBe('plain ascii')
     expect(await readFile(join(dir, 'read.txt'), 'utf8')).toBe('plain ascii')
@@ -46,10 +46,10 @@ describe('legacy encodings disabled', () => {
 
   it('delegates writes, edits, patches, deletes, and moves', async () => {
     const target = await fs.resolve(join(dir, 'delegate.txt'))
-    const created = await fs.writeText(target, 'one two')
+    const created = await fs.writeText(target, 'one two', { createMode: 0o644 })
     expect(created.operation).toBe('create')
 
-    const updated = await fs.writeText(target, 'one three')
+    const updated = await fs.writeText(target, 'one three', { createMode: 0o644 })
     expect(updated.operation).toBe('update')
     expect(updated.before).toBe('one two')
 

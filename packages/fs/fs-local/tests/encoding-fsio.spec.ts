@@ -30,12 +30,12 @@ const STRICT_UTF8: TextEncodingOptions = { detectLegacy: false, sampleBytes: 0 }
 let dir: string
 let ctx: Context
 let fs: LocalFileSystem
-let fiber: Awaited<ReturnType<Context['plugin']>>
+let fiber: Awaited<ReturnType<Context['use']>>
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'dsh-fs-encoding-'))
   ctx = new Context()
-  fiber = await ctx.plugin(LocalFileSystem, { cwd: dir })
+  fiber = await ctx.use(LocalFileSystem, { cwd: dir })
   fs = ctx.fs as LocalFileSystem
 })
 afterEach(async () => {
@@ -222,7 +222,7 @@ describe('LocalFileSystem encoding plumbing', () => {
   it('keeps a GBK file in GBK when write replaces it, and reports the prior text', async () => {
     await writeFile(join(dir, 'a.txt'), gbk('旧内容\n第二行'))
     const target = await fs.resolve('a.txt')
-    const outcome = await fs.writeText(target, '新内容\n第二行')
+    const outcome = await fs.writeText(target, '新内容\n第二行', { createMode: 0o644 })
     expect(outcome.operation).toBe('update')
     expect(outcome.before).toBe('旧内容\n第二行')
     expect(new Uint8Array(await readFile(join(dir, 'a.txt')))).toEqual(gbk('新内容\n第二行'))
@@ -244,13 +244,13 @@ describe('LocalFileSystem encoding plumbing', () => {
 
   it('writes a new file as UTF-8', async () => {
     const target = await fs.resolve('new.txt')
-    await fs.writeText(target, '新内容')
+    await fs.writeText(target, '新内容', { createMode: 0o644 })
     expect(new Uint8Array(await readFile(join(dir, 'new.txt')))).toEqual(new Uint8Array(Buffer.from('新内容', 'utf8')))
   })
 
   it('refuses a GBK file for every read when legacyEncodings is off', async () => {
     await fiber.dispose()
-    fiber = await ctx.plugin(LocalFileSystem, { cwd: dir, legacyEncodings: false })
+    fiber = await ctx.use(LocalFileSystem, { cwd: dir, legacyEncodings: false })
     fs = ctx.fs as LocalFileSystem
     await writeFile(join(dir, 'a.txt'), gbk('中文'))
     await expect(fs.readText(await fs.resolve('a.txt'))).rejects.toMatchObject({ code: 'FS_NOT_TEXT' })
@@ -258,7 +258,7 @@ describe('LocalFileSystem encoding plumbing', () => {
 
   it('rejects an out-of-range encoding sample', async () => {
     const bare = new Context()
-    const mount = async (): Promise<void> => { await bare.plugin(LocalFileSystem, { encodingSampleBytes: 0 }) }
+    const mount = async (): Promise<void> => { await bare.use(LocalFileSystem, { encodingSampleBytes: 0 }) }
     await expect(mount()).rejects.toThrow(/encodingSampleBytes/u)
   })
 })

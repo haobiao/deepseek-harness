@@ -7,7 +7,7 @@ import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { FsError } from '@deepseek-ai/dsh-fs'
-import type { FsEditMatchStrategy, FsInfo, FsTarget, FsWriteIntent } from '@deepseek-ai/dsh-fs'
+import type { FsEditMatchStrategy, FsInfo, FsTarget, FsVersion, FsWriteOptions } from '@deepseek-ai/dsh-fs'
 import { findLiteralMatches, formatLiteralMismatch, locateLiteralMismatch, replaceLiteralMatches } from '@deepseek-ai/dsh-fs-patch'
 import { truncateWithoutSplittingSurrogatePair } from '@deepseek-ai/dsh-output-retention'
 import { sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
@@ -265,7 +265,7 @@ async function createFile(
     outcome = await ctx.fs.writeText(
       target,
       content,
-      intent,
+      { createMode: 0o644, expected: intent },
       exec.signal,
       sandboxPolicy,
     )
@@ -276,6 +276,11 @@ async function createFile(
   }
   ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
   return `New file created successfully at: ${target.displayPath}`
+}
+
+function replacementOptions(intent: { version: FsVersion } | undefined, info: FsInfo): FsWriteOptions {
+  const version = intent === undefined ? info.version : intent.version
+  return { createMode: 0o644, expected: { kind: 'replaceIfVersion', version } }
 }
 
 async function replaceInFile(
@@ -321,9 +326,7 @@ async function replaceInFile(
     outcome = await ctx.fs.writeText(
       target,
       after,
-      intent === undefined
-        ? { kind: 'replaceIfVersion', version: info.version }
-        : { kind: 'replaceIfVersion', version: intent.version },
+      replacementOptions(intent, info),
       exec.signal,
       sandboxPolicy,
     )
@@ -365,12 +368,9 @@ async function insertInFile(
     ...value.split('\n'),
     ...lines.slice(insertLine),
   ].join('\n')
-  const expected: FsWriteIntent = intent === undefined
-    ? { kind: 'replaceIfVersion', version: info.version }
-    : { kind: 'replaceIfVersion', version: intent.version }
   let outcome
   try {
-    outcome = await ctx.fs.writeText(target, after, expected, exec.signal, sandboxPolicy)
+    outcome = await ctx.fs.writeText(target, after, replacementOptions(intent, info), exec.signal, sandboxPolicy)
   } catch (error: unknown) {
     throw policy.mapError(error, sandboxPolicy)
   }
