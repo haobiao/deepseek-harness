@@ -256,9 +256,10 @@ export class LocalFileSystem extends FileSystem {
       const before = diffable
         ? await readTextForDiff(target.targetKey, this.config.diffBasisMaxBytes, signal, this.encodingOptions)
         : null
-      await writeFileAtomic(target.targetKey, content, existing?.mode ?? createMode, signal, this.internals, {
+      await writeFileAtomic(target.targetKey, content, existing?.mode, signal, this.internals, {
         displayPath: target.displayPath,
         createIfAbsent: expected?.kind === 'createIfAbsent',
+        ...existing === null ? { createMode } : {},
         ...encoding === undefined ? {} : { encoding },
       })
       const after = await probe(target.targetKey)

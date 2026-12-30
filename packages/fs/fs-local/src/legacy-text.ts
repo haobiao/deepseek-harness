@@ -484,7 +484,9 @@ export async function readFileEncoding(
  * @param internals - Test hook for pinning temp names and observing the staged file.
  * @param options - `displayPath` names the target in diagnostics (defaults to `absolutePath`);
  * `createIfAbsent` publishes with a hard-link no-replace primitive, so a concurrent creator's
- * file is preserved and this write is rejected with `FS_NOT_OBSERVED`; `existingDestination`
+ * file is preserved and this write is rejected with `FS_NOT_OBSERVED`; `createMode` requests a
+ * POSIX creation mode subject to the host umask (used when there is no existing target mode);
+ * `existingDestination`
  * states whether Windows must preserve destination security and defaults to mode presence,
  * while moves pass destination presence separately from the source mode; `encoding` states the
  * encoding the content must be stored in, defaulting to plain UTF-8.
@@ -498,6 +500,7 @@ export async function writeFileAtomic(
   options: {
     displayPath?: string
     createIfAbsent?: boolean
+    createMode?: number
     existingDestination?: boolean
     encoding?: TextEncoding
   } = {},
@@ -531,7 +534,14 @@ export async function writeFileAtomic(
     stagingCreated = true
     await chmod(stagingDir, 0o700)
 
-    handle = await open(tempPath, 'wx', 0o600)
+    let finalMode: number | undefined
+    if (options.createMode !== undefined && platform !== 'win32') {
+      // Read the host's masked mode before restricting the empty file for staging.
+      handle = await open(tempPath, 'wx', options.createMode)
+      finalMode = (await handle.stat()).mode & options.createMode
+    } else {
+      handle = await open(tempPath, 'wx', 0o600)
+    }
     await handle.chmod(0o600)
     if (platform === 'win32' && existingDestination) {
       await copyFileDacl(absolutePath, tempPath)
@@ -540,7 +550,8 @@ export async function writeFileAtomic(
     await handle.writeFile(bytes, { ...signal ? { signal } : {} })
     await handle.sync()
     await internals.inspectTemp?.({ stagingDir, tempPath })
-    if (mode !== undefined) await handle.chmod(mode)
+    const appliedMode = finalMode ?? mode
+    if (appliedMode !== undefined) await handle.chmod(appliedMode)
     await handle.close()
     handle = undefined
 
