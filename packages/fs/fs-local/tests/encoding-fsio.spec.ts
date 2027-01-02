@@ -30,12 +30,13 @@ const STRICT_UTF8: TextEncodingOptions = { detectLegacy: false, sampleBytes: 0 }
 let dir: string
 let ctx: Context
 let fs: LocalFileSystem
-let fiber: Awaited<ReturnType<Context['use']>>
+let fiber: ReturnType<Context['use']>
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'dsh-fs-encoding-'))
   ctx = new Context()
-  fiber = await ctx.use(LocalFileSystem, { cwd: dir })
+  fiber = ctx.use(LocalFileSystem, { cwd: dir })
+  await fiber
   fs = ctx.fs as LocalFileSystem
 })
 afterEach(async () => {
@@ -250,7 +251,8 @@ describe('LocalFileSystem encoding plumbing', () => {
 
   it('refuses a GBK file for every read when legacyEncodings is off', async () => {
     await fiber.dispose()
-    fiber = await ctx.use(LocalFileSystem, { cwd: dir, legacyEncodings: false })
+    fiber = ctx.use(LocalFileSystem, { cwd: dir, legacyEncodings: false })
+    await fiber
     fs = ctx.fs as LocalFileSystem
     await writeFile(join(dir, 'a.txt'), gbk('中文'))
     await expect(fs.readText(await fs.resolve('a.txt'))).rejects.toMatchObject({ code: 'FS_NOT_TEXT' })

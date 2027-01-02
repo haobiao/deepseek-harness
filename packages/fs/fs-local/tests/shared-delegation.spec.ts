@@ -16,12 +16,13 @@ import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 let dir: string
 let ctx: Context
 let fs: LocalFileSystem
-let fiber: Awaited<ReturnType<Context['use']>>
+let fiber: ReturnType<Context['use']>
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'dsh-fs-shared-'))
   ctx = new Context()
-  fiber = await ctx.use(LocalFileSystem, { cwd: dir, legacyEncodings: false })
+  fiber = ctx.use(LocalFileSystem, { cwd: dir, legacyEncodings: false })
+  await fiber
   fs = ctx.fs as LocalFileSystem
 })
 afterEach(async () => {

@@ -290,20 +290,29 @@ class BlockingReadFileSystem extends RecordingFileSystem {
   }
 }
 
-async function mountAgentInstructionsPlugin(ctx: Context, config: AgentInstructionsConfig): Promise<Awaited<ReturnType<Context['use']>>> {
+/** The mounted AgentInstructions fiber, wrapped so an async helper can return it without the Promise adopting it. */
+interface MountedAgentInstructions {
+  fiber: ReturnType<Context['use']>
+}
+
+async function mountAgentInstructionsPlugin(ctx: Context, config: AgentInstructionsConfig): Promise<MountedAgentInstructions> {
   if (ctx.get('workingDirectory') === undefined) provideWorkingDirectoryFixture(ctx)
   if (ctx.get('sessionData') === undefined) await ctx.use(PersistedSessionDataService)
   if (ctx.get('sessionProjections') === undefined) if (ctx.get('sessionProjections') === undefined) await ctx.use(SessionProjectionRegistry)
   if (ctx.get('agents') === undefined) await ctx.use(AgentRegistry)
-  return ctx.use(AgentInstructions, config)
+  const fiber = ctx.use(AgentInstructions, config)
+  await fiber
+  return { fiber }
 }
 
-async function mountAgentInstructions(ctx: Context, config: AgentInstructionsConfig): Promise<Awaited<ReturnType<Context['use']>>> {
+async function mountAgentInstructions(ctx: Context, config: AgentInstructionsConfig): Promise<MountedAgentInstructions> {
   await ctx.use(LocalFileSystem, { cwd: '/' })
   return mountAgentInstructionsPlugin(ctx, config)
 }
 
-async function mountFileToolsAndAgentInstructions(ctx: Context, config: AgentInstructionsConfig): Promise<Awaited<ReturnType<Context['use']>>> {
+async function mountFileToolsAndAgentInstructions(ctx: Context, config: AgentInstructionsConfig): Promise<MountedAgentInstructions> {
+  // ToolFs requires `workingDirectory`, so the fixture is provided before it mounts.
+  if (ctx.get('workingDirectory') === undefined) provideWorkingDirectoryFixture(ctx)
   await ctx.use(PersistedSessionDataService)
   await ctx.use(SessionProjectionRegistry)
   await ctx.use(SystemPrompt)
@@ -2424,7 +2433,7 @@ describe('workspace context request injection', () => {
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
-      const fiber = await mountAgentInstructions(ctx, { maxBytes: 65536 })
+      const { fiber } = await mountAgentInstructions(ctx, { maxBytes: 65536 })
       const original = await stubAgent(root)
       await agentEvents(ctx, original).waterfall(
         'agent/pre-step',
@@ -2473,7 +2482,7 @@ describe('workspace context request injection', () => {
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
-      const fiber = await mountAgentInstructions(ctx, { maxBytes: 65536 })
+      const { fiber } = await mountAgentInstructions(ctx, { maxBytes: 65536 })
       const original = await stubAgent(root)
       await agentEvents(ctx, original).waterfall(
         'agent/pre-step',
@@ -3279,7 +3288,7 @@ describe('workspace context request injection', () => {
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
-      const fiber = await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
+      const { fiber } = await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
       await composeBaselinePrefix(ctx, agent)
 
@@ -3320,7 +3329,7 @@ describe('workspace context request injection', () => {
       provideWorkingDirectoryFixture(ctx)
       await ctx.use(LocalFileSystem, { cwd: '/' })
       pinHarnessHome(home)
-      const fiber = await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
+      const { fiber } = await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
       await composeBaselinePrefix(ctx, agent)
       const baseline = baselineEvents(agent)[0]
@@ -4109,7 +4118,7 @@ describe('workspace context request injection', () => {
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
-      const fiber = await mountAgentInstructions(ctx, { maxBytes: 65536 })
+      const { fiber } = await mountAgentInstructions(ctx, { maxBytes: 65536 })
       await fiber.dispose()
       const agent = await stubAgent(root)
 
@@ -6377,7 +6386,7 @@ describe('dynamic nested workspace context injection', () => {
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
-      const fiber = await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
+      const { fiber } = await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       await fiber.dispose()
       const agent = await stubAgent(root)
 
