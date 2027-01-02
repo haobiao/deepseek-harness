@@ -478,10 +478,7 @@ export async function treeBlob(
 export async function blobText(
   git: GitRunner, workspace: GitWorkspace, oid: string, maxBytes: number, signal: AbortSignal,
 ): Promise<string> {
-  const result = ok(await git.run(['cat-file', 'blob', oid], { cwd: workspace.root, env: workspace.env, maxBytes, signal }), 'git cat-file')
-  /* v8 ignore next -- callers size the blob with treeBlob first; a blob is immutable, so the cap cannot be exceeded here. */
-  if (result.truncated) throw new Error(`blob ${oid} exceeds ${maxBytes} bytes`)
-  return result.stdout
+  return (await blobBytes(git, workspace, oid, maxBytes, signal)).toString('utf8')
 }
 
 /**
