@@ -339,9 +339,11 @@ async function openSeed(page: Page, fixture: ChatScrollFixture, tailMarker?: str
   if (tailMarker !== undefined) {
     await page.getByText(tailMarker, { exact: false }).last().waitFor({ timeout: 30_000 })
   }
-  // Park the pointer away from the search result: its delayed hover card would
-  // otherwise overlap and intercept the turn-navigation rail's first hover.
-  await page.mouse.move(5, 5)
+  // Park the pointer in the empty bottom-right corner away from the sidebar rows:
+  // their delayed hover card would otherwise overlap and intercept the
+  // turn-navigation rail's first hover.
+  const viewport = page.viewportSize()
+  if (viewport !== null) await page.mouse.move(viewport.width - 4, viewport.height - 4)
   await nextPaint(page)
 }
 
